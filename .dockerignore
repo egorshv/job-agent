@@ -1,0 +1,11 @@
+**
+!job_agent/
+!job_agent/*.py
+!.jobnavigator/
+!.jobnavigator/backend/
+!.jobnavigator/backend/**
+!.jobnavigator/LICENSE
+!requirements.lock
+**/__pycache__/
+**/*.pyc
+.jobnavigator/backend/tests/
