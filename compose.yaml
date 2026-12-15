@@ -1,0 +1,64 @@
+name: job-agent
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: job_agent
+      POSTGRES_USER: job_agent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U job_agent -d job_agent"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    restart: unless-stopped
+    networks: [default, outbound]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://job_agent:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db/job_agent
+      INITIAL_API_KEY: ${INITIAL_API_KEY:?Set INITIAL_API_KEY in .env}
+      JOB_AGENT_MODE: ${JOB_AGENT_MODE:-dry_run}
+      JOB_AGENT_INTERVAL_MINUTES: ${JOB_AGENT_INTERVAL_MINUTES:-}
+      JOB_AGENT_OWNER_EMAIL: ${JOB_AGENT_OWNER_EMAIL:-}
+      JOB_AGENT_GMAIL_APP_PASSWORD: ${JOB_AGENT_GMAIL_APP_PASSWORD:-}
+      JOB_AGENT_IMAP_HOST: ${JOB_AGENT_IMAP_HOST:-}
+      JOB_AGENT_IMAP_PORT: ${JOB_AGENT_IMAP_PORT:-}
+      JOB_AGENT_IMAP_USER: ${JOB_AGENT_IMAP_USER:-}
+      JOB_AGENT_IMAP_PASSWORD: ${JOB_AGENT_IMAP_PASSWORD:-}
+      JOB_AGENT_SMTP_HOST: ${JOB_AGENT_SMTP_HOST:-}
+      JOB_AGENT_SMTP_PORT: ${JOB_AGENT_SMTP_PORT:-}
+      JOB_AGENT_SMTP_SECURITY: ${JOB_AGENT_SMTP_SECURITY:-}
+      JOB_AGENT_SMTP_USER: ${JOB_AGENT_SMTP_USER:-}
+      JOB_AGENT_SMTP_PASSWORD: ${JOB_AGENT_SMTP_PASSWORD:-}
+      JOB_AGENT_RSS_FEEDS: ${JOB_AGENT_RSS_FEEDS:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+  gateway:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [default, ingress]
+    ports:
+      - "127.0.0.1:${JOB_AGENT_PORT:-8000}:8080"
+volumes:
+  pgdata:
+networks:
+  default:
+    internal: true
+  ingress: {}
+  outbound: {}

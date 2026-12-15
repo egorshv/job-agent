@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local Job Agent dependencies and data
+/.jobnavigator/
+/.venv-agent/
+/.uv-cache/
+/.local/
+/.env.*
+!/.env.example

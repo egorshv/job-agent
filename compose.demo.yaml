@@ -1,0 +1,14 @@
+# Use with -f compose.yaml -f compose.demo.yaml and a separate project name.
+services:
+  api:
+    environment:
+      JOB_AGENT_MODE: demo
+      JOB_AGENT_OWNER_EMAIL: ""
+      JOB_AGENT_GMAIL_APP_PASSWORD: ""
+      JOB_AGENT_IMAP_USER: ""
+      JOB_AGENT_IMAP_PASSWORD: ""
+      JOB_AGENT_SMTP_USER: ""
+      JOB_AGENT_SMTP_PASSWORD: ""
+networks:
+  outbound:
+    internal: true
