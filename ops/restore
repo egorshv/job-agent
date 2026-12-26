@@ -11,6 +11,8 @@ test -z "$(docker volume ls -q --filter label=com.docker.compose.project="$COMPO
 export GNUPGHOME
 GNUPGHOME=$(mktemp -d)
 trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+# Authenticate the complete stream before passing any database commands to PostgreSQL.
+gpg --batch --pinentry-mode loopback --passphrase-file "$SE_SECRETS/backup_key" --decrypt "$file" > /dev/null
 docker compose up --wait db
 gpg --batch --pinentry-mode loopback --passphrase-file "$SE_SECRETS/backup_key" --decrypt "$file" \
   | docker compose exec -T db pg_restore --exit-on-error --single-transaction --no-owner \
