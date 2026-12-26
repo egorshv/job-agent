@@ -79,7 +79,7 @@ def test_history_recovery_late_labels_and_metadata_before_content():
             "history": [
                 {
                     "labelsAdded": [{"message": {"id": "C"}, "labelIds": LABELS}],
-                    "messagesAdded": [{"message": {"id": "A", "labelIds": LABELS}}],
+                    "messagesAdded": [{"message": {"id": "A"}}],
                 }
             ],
             "historyId": "20",

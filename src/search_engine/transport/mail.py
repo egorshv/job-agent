@@ -135,9 +135,9 @@ class Gmail:
                         message = change.get("message")
                         if not isinstance(message, dict):
                             raise Fault("MAIL_SCHEMA")
-                        if label in change.get("labelIds", []) or label in message.get(
-                            "labelIds", []
-                        ):
+                        # messagesAdded may contain an ID only. History was scoped to
+                        # this label, but metadata must still pass before full retrieval.
+                        if key == "messagesAdded" or label in change.get("labelIds", []):
                             ids.add(_identifier(message))
             # A label removal or message deletion is never evidence of job closure.
         return _identifier(page, "historyId")

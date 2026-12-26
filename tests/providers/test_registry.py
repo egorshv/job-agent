@@ -150,3 +150,22 @@ def test_auto_freshness_budget_and_invalid_config_isolation():
     assert "BUDGET_EXHAUSTED" in plans[11].warnings and plans[11].reason == "LOCAL"
     fresh = registry.plan("test", QUERY, "fresh", NOW, FixturePolicy())
     assert fresh[2].reason == "REFRESH"
+
+
+def test_live_registry_is_p12_only_and_still_checked_per_request():
+    from search_engine.policy import Policy
+    from search_engine.transport.http import Fault, Http
+
+    with pytest.raises(ValueError, match="Unsupported pilot"):
+        Registry.authorized(XML)
+    registry = Registry.authorized(SEARCH)
+    api, rss = registry.describe()[11]["endpoints"]
+    assert api["pilot"] and not api["synthetic"] and not rss["pilot"]
+    assert not any(p.selected for p in registry.plan("test", QUERY, "fresh", NOW, DenyAll()))
+    policy = Policy.synthetic("test", (SEARCH,), NOW)
+    assert registry.plan("test", QUERY, "fresh", NOW, policy)[11].reason == "SYNTHETIC_ONLY"
+    with pytest.raises(Fault, match="SYNTHETIC_ONLY"):
+        Http("test", SEARCH, policy, lambda: NOW, lambda _: True)
+    approved = registry.plan("test", QUERY, "fresh", NOW, FixturePolicy())
+    assert [p.provider_id for p in approved if p.selected] == ["P12"]
+    assert approved[11].coverage == "LIMITED"
