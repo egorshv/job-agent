@@ -203,8 +203,20 @@ def project(service, actor, run_id, cursor):
     }
     if not PAGE.is_valid(page):
         raise Problem(409, "PROJECTION_INVALID")
+    # Revocation in a second process does not increment the in-process generation.
+    end = service.clock()
+    if service.store.unavailable(actor.owner, run.snapshot_id, end) != inactive:
+        raise Problem(409, "AVAILABILITY_CHANGED")
+    for route, decision in decisions.items():
+        current = service.policy.check(
+            actor.owner, route, "deliver", end, recipient=actor.recipient
+        )
+        if current != decision:
+            raise Problem(409, "ACCESS_CHANGED")
+    with service.db.connect() as conn:
+        service._validate_manifest(conn, actor.owner, run.snapshot_id, end)
     if service.policy.generation != generation or any(
-        deadlines[ref] <= service.clock() for g in groups for ref in g.references
+        deadlines[ref] <= end for g in groups for ref in g.references
     ):
         raise Problem(409, "ACCESS_CHANGED")
     return page
