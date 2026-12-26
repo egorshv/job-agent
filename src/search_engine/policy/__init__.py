@@ -9,11 +9,9 @@ from typing import Literal, get_args
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from search_engine.ports import Decision, Operation, Record, Route
+from search_engine.ports import OPTIONAL_FIELDS, Decision, Operation, Record, Route
 
-OPTIONAL = frozenset(
-    {"source_url", "company_name", "job_description", "application_url", "attribution_url"}
-)
+OPTIONAL = OPTIONAL_FIELDS
 BASE_FIELDS = frozenset(
     {
         "source_key",
@@ -44,6 +42,9 @@ class Grant(Record):
 
     @model_validator(mode="after")
     def consistent(self):
+        for name in (self.owner, self.operator, self.territory, self.recipient):
+            if name is not None and (not name.strip() or name != name.strip()):
+                raise ValueError("Invalid identity")
         if self.end <= self.start:
             raise ValueError("Invalid grant interval")
         if self.verdict == "ALLOW" and not self.basis.strip():

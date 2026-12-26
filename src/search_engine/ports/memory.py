@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from datetime import timedelta
 
-from . import Decision, Snapshot, SnapshotGone
+from . import Decision, Snapshot, SnapshotGone, restrict_fields
 
 
 class DenyAll:
@@ -44,7 +44,11 @@ class MemoryStore:
         checks = {r: policy.check(owner, r, "search", at) for r in routes}
         routes = tuple(r for r, decision in checks.items() if decision.allowed)
         deadlines = [checks[r].valid_until for r in routes if checks[r].valid_until]
-        rows = tuple(o for o in self.observations if o.route in routes and o.retain_until > at)
+        rows = tuple(
+            restrict_fields(o, checks[o.route])
+            for o in self.observations
+            if o.route in routes and o.retain_until > at
+        )
         result = Snapshot(
             owner=owner,
             as_of=at,
@@ -58,11 +62,10 @@ class MemoryStore:
 
     def read(self, owner, snapshot_id, at, policy):
         item = self.snapshots.get(snapshot_id)
-        if (
-            item is None
-            or item.owner != owner
-            or item.expires_at <= at
-            or any(not policy.check(owner, route, "search", at).allowed for route in item.routes)
-        ):
+        if item is None or item.owner != owner or item.expires_at <= at:
             raise SnapshotGone
-        return item
+        checks = {r: policy.check(owner, r, "search", at) for r in item.routes}
+        if not all(d.allowed for d in checks.values()):
+            raise SnapshotGone
+        rows = tuple(restrict_fields(o, checks[o.route]) for o in item.observations)
+        return item.model_copy(update={"observations": rows})

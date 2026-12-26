@@ -52,7 +52,7 @@ class InvalidQuery(ValueError):
 class Route(Record):
     provider_id: Provider
     channel: Channel
-    policy_revision: str = Field(min_length=1)
+    policy_revision: str = Field(min_length=1, pattern=r"^\S+$")
 
 
 class Decision(Record):
@@ -122,6 +122,20 @@ class Observation(Record):
     priority: int = 1  # lower is more authoritative
     authoritative: bool = False
     link_permitted: bool = True
+
+
+OPTIONAL_FIELDS = frozenset(
+    {"source_url", "company_name", "job_description", "application_url", "attribution_url"}
+)
+
+
+def restrict_fields(row: Observation, decision: Decision) -> Observation:
+    """Never reintroduce a field absent in the original snapshot."""
+    if not decision.allowed:
+        raise PermissionError("DENIED")
+    if OPTIONAL_FIELDS <= decision.fields:
+        return row
+    return row.model_copy(update={field: None for field in OPTIONAL_FIELDS - decision.fields})
 
 
 class Snapshot(Record):
