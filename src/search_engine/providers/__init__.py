@@ -1,4 +1,4 @@
-"""Operator catalogue and query planning. No live integrations are registered."""
+"""Operator catalogue and query planning. No live integrations are registered by default."""
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -128,6 +128,17 @@ class Registry:
         self._subscriptions: dict[Route, Subscription] = {}
         self._availability: dict[Route, Availability] = {}
         self._mirror_hh = False
+        self._pilot: Route | None = None
+
+    @classmethod
+    def authorized(cls, route: Route) -> Self:
+        """Register exactly one P12 pilot. Policy is rechecked per operation."""
+        if (route.provider_id, route.channel) != ("P12", "REST"):
+            raise ValueError("Unsupported pilot route")
+        instance = cls()
+        instance._active[(route.provider_id, route.channel)] = route
+        instance._pilot = route
+        return instance
 
     @classmethod
     def synthetic(
@@ -164,7 +175,8 @@ class Registry:
                         **endpoint.model_dump(mode="json"),
                         "health": state.health if route else "DISABLED",
                         "markets": sorted(state.verified_markets or ()) if route else [],
-                        "synthetic": bool(route),
+                        "synthetic": bool(route and route != self._pilot),
+                        "pilot": bool(route and route == self._pilot),
                     }
                 )
             rows.append(
@@ -187,6 +199,13 @@ class Registry:
                 plans.append(Plan(provider_id=provider, reason="MANUAL_ONLY"))
                 continue
 
+            if (
+                self._pilot
+                and self._pilot.provider_id == provider
+                and getattr(policy, "synthetic_only", False)
+            ):
+                plans.append(Plan(provider_id=provider, reason="SYNTHETIC_ONLY"))
+                continue
             active = [
                 _plan_route(
                     owner,
