@@ -17,6 +17,7 @@ from search_engine.providers import Registry
 from search_engine.search import Engine
 from search_engine.storage import PostgresStore
 from search_engine.storage import tables as t
+from search_engine.storage.cached import CachedStore
 from search_engine.storage.ingest import route_id
 from search_engine.worker.queue import LeaseLost, claim, enqueue, finish
 
@@ -63,6 +64,7 @@ class Service:
         self.clock = clock
         self.ingestion = ingestion or NoNetwork()
         self.store = store or PostgresStore(engine)
+        self.worker_store = store or CachedStore(engine)
         self.search = Engine()
         if not 1 <= page_size <= 100 or (cursor_secret is not None and len(cursor_secret) < 32):
             raise ValueError("Invalid delivery configuration")
@@ -221,7 +223,7 @@ class Service:
         refresh = tuple(p for p in plans if p.selected and p.reason == "REFRESH")
         facts = ()
         if row.snapshot_id:
-            snapshot = self.store.read(owner, row.snapshot_id, self.clock(), self.policy)
+            snapshot = self.worker_store.read(owner, row.snapshot_id, self.clock(), self.policy)
             plans = tuple(
                 p.model_copy(
                     update={"selected": False, "reason": "OUTSIDE_SNAPSHOT", "coverage": "NONE"}

@@ -19,7 +19,9 @@ class PostgresAudit:
     def __call__(self, event: Audit):
         with self.engine.begin() as conn:
             conn.execute(
-                policy_audit.insert().values(
+                policy_audit.insert()
+                .inline()
+                .values(
                     owner=self.owner,
                     subject=event.subject,
                     at=event.at,
