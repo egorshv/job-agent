@@ -98,6 +98,10 @@ class Policy:
                 raise ValueError("Ambiguous grant")
             self._grants[key] = g
 
+    @property
+    def synthetic_only(self) -> bool:
+        return any(g.basis == "synthetic-v1" for g in self._grants.values())
+
     @classmethod
     def synthetic(cls, owner: str, routes: Iterable[Route], at: datetime, recipient: str = "agent"):
         """Only for injected test fixtures. No registry or network is enabled here."""

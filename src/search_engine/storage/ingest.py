@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from pydantic import Field
 from sqlalchemy.dialects.postgresql import insert
 
+from search_engine.domain.identity import decide_identity, revision
 from search_engine.ports import IngestFacts, Observation, Policy, Record, Route
 from search_engine.worker.queue import Lease, enqueue, finish
 
@@ -126,6 +127,15 @@ def _many(conn, table, rows):
         conn.execute(insert(table).values(rows[i : i + 500]))
 
 
+def _pairs(keys):
+    """Bound query depth for large pages via parallel PostgreSQL arrays."""
+    pairs = list(keys)
+    return sa.select(
+        sa.func.unnest(sa.literal([k[0] for k in pairs], sa.ARRAY(sa.Text))),
+        sa.func.unnest(sa.literal([k[1] for k in pairs], sa.ARRAY(sa.Text))),
+    )
+
+
 def _apply_items(conn, owner, page, at, until, *, synthetic):
     rid = route_id(page.route)
     keys = {(o.namespace, o.source_key) for o in page.items}
@@ -146,7 +156,7 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
             listing.owner == owner,
             listing.provider_id == page.route.provider_id,
             link.until.is_(None),
-            sa.tuple_(listing.namespace, listing.source_key).in_(keys),
+            sa.tuple_(listing.namespace, listing.source_key).in_(_pairs(keys)),
         )
     )
     listings = {(r.namespace, r.source_key): (r.listing_id, r.job_id) for r in rows}
@@ -156,7 +166,7 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
         jobs.update(
             conn.scalars(
                 sa.select(ik.job_id).where(
-                    ik.owner == owner, sa.tuple_(ik.namespace, ik.external_key).in_(strong)
+                    ik.owner == owner, sa.tuple_(ik.namespace, ik.external_key).in_(_pairs(strong))
                 )
             )
         )
@@ -197,15 +207,15 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
         lid, linked = listings.get(key, (uuid4(), None))
         old = previous.get(lid)
         terms = dict(o.identity_keys)
-        candidates = {by_key[k] for k in o.identity_keys if k in by_key}
-        if linked:
-            candidates.add(linked)
-        chosen = next(iter(candidates), o.job_id if synthetic else uuid4())
-        if (
-            len(candidates) > 1
-            or len(terms) != len(set(o.identity_keys))
-            or any(by_job[chosen].get(ns, v) != v for ns, v in terms.items())
-        ):
+        decision = decide_identity(
+            o.identity_keys,
+            by_key,
+            by_job,
+            previous_id=linked,
+            candidate_id=o.job_id if synthetic else None,
+        )
+        chosen = decision.job_id or uuid4()
+        if decision.action in ("CONFLICT", "REVIEW"):
             counts["identity_conflict"] += 1
             continue
         fingerprint = _fingerprint(o)
@@ -220,13 +230,16 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
                     conn.execute(
                         t.observation.update()
                         .where(obs.owner == owner, obs.observation_id == old.observation_id)
-                        .values(last_seen_at=o.collected_at)
+                        .values(
+                            last_seen_at=o.collected_at,
+                            valid_until=o.valid_until,
+                            retain_until=min(old.retain_until, o.retain_until, until),
+                        )
                     )
                 continue
             before = Observation.model_validate(old.body)
-            if (o.updated_at or o.collected_at) <= (before.updated_at or before.collected_at) or (
-                before.job_status == "CLOSED" and o.job_status != "OPEN"
-            ):
+            before = before.model_copy(update={"collected_at": old.last_seen_at})
+            if revision(before, o, unchanged=False) == "REVIEW":
                 counts["identity_conflict"] += 1
                 continue
             replaced.append(old.observation_id)
@@ -308,6 +321,9 @@ def _record(conn, owner, page, at, policy, *, synthetic=False):
     ):
         raise Conflict("INVALID_OBSERVATION")
     rid = route_id(page.route)
+    conn.execute(
+        sa.text("select pg_advisory_xact_lock_shared(3,hashtext(:key))"), {"key": owner + ":" + rid}
+    )
     until = _check(conn, owner, page, at, policy)
     partition = {
         "owner": owner,

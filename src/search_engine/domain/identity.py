@@ -170,9 +170,12 @@ def revision(
     """Only compare with the current version. A → B → A is two updates."""
     if unchanged:
         return "UNCHANGED"
-    if (incoming.updated_at or incoming.collected_at) <= (
-        previous.updated_at or previous.collected_at
-    ):
+    # A previous source update may precede a later confirmation of its state.
+    # Without an incoming source clock we must order by the last real observation.
+    if incoming.updated_at is None:
+        if incoming.collected_at <= previous.collected_at:
+            return "REVIEW"
+    elif incoming.updated_at <= (previous.updated_at or previous.collected_at):
         return "REVIEW"
     if previous.job_status == "CLOSED" and incoming.job_status == "UNKNOWN":
         return "REVIEW"
