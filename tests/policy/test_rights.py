@@ -81,3 +81,8 @@ def test_recheck_at_boundaries():
     assert not p.check("one", XML, "deliver", NOW, recipient="agent").allowed
     assert p.check("one", REST, "deliver", NOW, recipient="agent").allowed
     assert "agent" not in repr(p.audit)
+
+
+def test_fixture_grants_are_never_live():
+    assert Policy.synthetic("test", [XML], NOW).synthetic_only
+    assert not Policy().synthetic_only
