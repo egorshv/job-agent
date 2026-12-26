@@ -6,6 +6,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine
 
+from .snapshots import PostgresStore as PostgresStore
+
 
 def migrate(engine: Engine, revision: str = "head") -> None:
     config = Config()
