@@ -91,6 +91,7 @@ class Page(Record):
     generation: int = Field(default=0, ge=0)
     expected_revision: int = Field(default=0, ge=0)
     cursor: str | None = None
+    replace_feed: bool = False
     publish: bool = True
     items: tuple[Observation, ...]
     rejected: tuple[str, ...] = ()  # field/error codes only
@@ -296,7 +297,10 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
         if closing:
             _close_publication(conn, owner, lid, o.collected_at)
         elif old:
-            if old.content_hash == fingerprint:
+            # A newer full feed has its own observation and retention window,
+            # even when the job fields are unchanged. Replays keep the old version.
+            newer_feed = page.replace_feed and o.collected_at > old.last_seen_at
+            if old.content_hash == fingerprint and not newer_feed:
                 counts["unchanged"] += 1
                 if o.collected_at > old.last_seen_at:
                     conn.execute(
@@ -416,6 +420,7 @@ def _record(conn, owner, page, at, policy, *, synthetic=False):
             page.generation,
             page.cursor,
             page.publish,
+            *([page.replace_feed] if page.replace_feed else []),
             page.rejected,
             [_fingerprint(o) for o in page.items],
         ]
@@ -452,7 +457,29 @@ def _record(conn, owner, page, at, policy, *, synthetic=False):
     run = conn.execute(sa.select(t.ingest_run).filter_by(**run_key).with_for_update()).one()
     if run.route_id != rid or run.scope != page.scope or run.adapter_version != page.mapper_version:
         raise Conflict("WRONG_INGEST")
+    if page.replace_feed and (
+        page.route.provider_id != "P14"
+        or page.route.channel != "XML"
+        or page.generation
+        or not page.publish
+        or not page.items
+        or page.rejected
+    ):
+        raise Conflict("INCOMPLETE_REPLACEMENT")
     counts = _apply_items(conn, owner, page, at, until, synthetic=synthetic)
+    if page.replace_feed:
+        if counts.get("identity_conflict"):
+            raise Conflict("INCOMPLETE_REPLACEMENT")
+        # One complete XML document per transaction. Missing rows leave this
+        # snapshot without asserting that the employer closed the position.
+        obs = t.observation.c
+        keys = [_digest((row.namespace, row.source_key)) for row in page.items]
+        conn.execute(
+            t.observation.update()
+            .filter_by(**cp)
+            .where(obs.superseded_at.is_(None), obs.item_key.not_in(keys))
+            .values(superseded_at=at)
+        )
     facts = IngestFacts(
         ingest_id=page.ingest_id,
         provider_id=page.route.provider_id,

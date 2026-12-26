@@ -3,9 +3,14 @@
 import argparse
 import json
 import time
-from urllib.error import URLError
-from urllib.parse import urlsplit
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+from search_engine.domain.title import normalize_title
+from search_engine.providers.local_jobs import CREDIT, valid_link
+from search_engine.stand.sources import LIVE
+
+BY_NAME = {spec.key: pid for pid, spec in LIVE.items()}
 
 
 def api(path, body=None):
@@ -18,20 +23,22 @@ def api(path, body=None):
         return json.load(response)
 
 
-def check(live=False):
+def check(live=False, provider="P12", terms=None):
     mode = "live" if live else "demo"
     prefix = mode + "/runs"
     if live:
+        spec = LIVE[provider]
+        terms = terms or spec.terms
         query = {
-            "market": "INTERNATIONAL",
-            "title_keywords": ["Engineer"],
-            "public_read": True,
-            "sources": ["P12"],
+            "market": spec.market,
+            "title_keywords": list(terms),
+            ("public_read" if provider == "P12" else "private_read"): True,
+            "sources": [provider],
         }
     else:
         settings = api("settings")
         query = dict(settings["cases"]["A"], sources=list(settings["sources"]))
-    path = prefix + "/" + api(prefix, query)["id"]
+    path = api(prefix, query)["path"]
     deadline = time.monotonic() + 110
     while time.monotonic() < deadline:
         data = api(path)
@@ -47,15 +54,15 @@ def check(live=False):
     if live:
         ok = (
             ok
-            and stats["attempts"] >= 2
+            and data["source"] == provider
+            and stats["attempts"] >= (2 if provider == "P12" else 1)
             and stats["verified_now"] >= 1
             and all(
-                row["sources"] == ["P12"]
-                and row["attribution"] == "https://himalayas.app"
-                and urlsplit(row["url"]).hostname == "himalayas.app"
-                and urlsplit(row["url"]).query == "utm_source=api"
-                and row["status"] == "OPEN"
-                and "engineer" in row["matched"]
+                row["sources"] == [provider]
+                and row["attribution"] == CREDIT[provider]
+                and valid_link(provider, row["url"])
+                and row["status"] == ("LISTED" if provider != "P12" else "OPEN")
+                and set(row["matched"]).intersection(normalize_title(term) for term in terms)
                 for row in items
             )
         )
@@ -70,21 +77,41 @@ def check(live=False):
     return {
         "ok": ok,
         "mode": mode,
+        "source": LIVE[provider].key if live else "synthetic",
         "status": data["status"],
         "warnings": data["warnings"],
         "attempts": stats.get("attempts", 0),
         "received": stats.get("received", 0),
         "unique": len(items),
+        "unknown_market": stats.get("reasons", {}).get("MARKET_UNKNOWN", 0),
+        "no_keyword": stats.get("reasons", {}).get("NO_INCLUDE", 0),
         "verified_now": stats.get("verified_now", 0),
     }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--live", action="store_true", help="Query the public Himalayas API")
+    parser.add_argument(
+        "--live",
+        nargs="?",
+        const="himalayas",
+        choices=sorted(BY_NAME),
+        help="Check one configured source (default with --live: himalayas)",
+    )
+    parser.add_argument(
+        "--term", action="append", help="Live title phrase (repeat up to three times)"
+    )
     args = parser.parse_args()
+    if args.term and (not args.live or len(args.term) > 3):
+        parser.error("--term requires --live and accepts up to three phrases")
     try:
-        result = check(args.live)
+        result = check(bool(args.live), BY_NAME.get(args.live, "P12"), args.term)
+    except HTTPError as error:
+        try:
+            status = json.load(error)["code"]
+        except (ValueError, KeyError, TypeError):
+            status = "HTTP_ERROR"
+        result = {"ok": False, "status": status, "source": args.live}
     except (URLError, TimeoutError, ValueError):
         result = {"ok": False, "status": "STAND_UNAVAILABLE"}
     print(json.dumps(result, sort_keys=True))

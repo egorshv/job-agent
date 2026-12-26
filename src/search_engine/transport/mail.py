@@ -4,6 +4,7 @@ import base64
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from email.message import EmailMessage
 
 from .http import Cursors, Fault, Http
@@ -51,6 +52,34 @@ def _allowed(message, label, sender):
         return False
 
 
+def _received(message):
+    value = message.get("internalDate")
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,14}", value):
+        raise Fault("MAIL_SCHEMA")
+    return datetime.fromtimestamp(int(value) / 1000, UTC)
+
+
+def _authenticated(message, sender):
+    # Use the receiving Gmail server's first Authentication-Results header.
+    results = next(
+        (
+            h.get("value")
+            for h in _items(message["payload"], "headers")
+            if str(h.get("name")).lower() == "authentication-results"
+        ),
+        None,
+    )
+    if not isinstance(results, str):
+        return False
+    server, *checks = results.casefold().split(";")
+    domain = re.escape(sender.split("@")[-1].casefold())
+    return server.strip() == "mx.google.com" and any(
+        re.match(r"\s*dmarc=pass\b", check)
+        and re.search(rf"\bheader\.from={domain}(?:\s|$)", check)
+        for check in checks
+    )
+
+
 def _body(part, depth=0):
     if depth > 16:
         raise Fault("MIME_DEPTH")
@@ -84,6 +113,8 @@ class MailBatch[T]:
     history_id: str = field(repr=False)
     deliveries: tuple[tuple[str, T], ...] = field(repr=False)
     recovered: bool = False
+    received_at: dict[str, datetime] = field(default_factory=dict, repr=False)
+    skipped: int = 0
 
 
 class Gmail:
@@ -144,7 +175,15 @@ class Gmail:
         *,
         history_id: str | None = None,
         seen: Iterable[str] = (),
+        mailbox: str | None = None,
+        since: datetime | None = None,
     ) -> MailBatch[T]:
+        start = None
+        if mailbox is not None:
+            profile = self._read("profile", self.profile_units, fields="emailAddress,historyId")
+            if str(profile.get("emailAddress", "")).casefold() != mailbox.casefold():
+                raise Fault("MAILBOX_MISMATCH")
+            start = _identifier(profile, "historyId")
         labels = self._read("labels", self.label_units, fields="labels(id,name)")
         match = [row for row in _items(labels, "labels") if row.get("name") == self.label]
         if len(match) != 1:
@@ -162,28 +201,50 @@ class Gmail:
                 ids.clear()
                 recovered = True
         if not history_id:
-            start = _identifier(
+            start = start or _identifier(
                 self._read("profile", self.profile_units, fields="historyId"), "historyId"
             )
+            query = {"q": f"from:{self.sender} after:{int(since.timestamp())}"} if since else {}
             for page in self._pages(
-                "messages", 5, labelIds=label, fields="messages(id),nextPageToken"
+                "messages", 5, labelIds=label, fields="messages(id),nextPageToken", **query
             ):
                 ids.update(_identifier(row) for row in _items(page, "messages"))
             cursor = self._changes(start, label, ids)
         deliveries = []
+        received_at = {}
+        skipped = 0
         for msg_id in sorted(ids.difference(seen)):
             path = "messages/" + msg_id
             try:
-                meta = self._read(path, 20, format="metadata", metadataHeaders="From")
-                if _identifier(meta) != msg_id or not _allowed(meta, label, self.sender):
+                meta = self._read(
+                    path,
+                    20,
+                    format="metadata",
+                    metadataHeaders=["From", "Authentication-Results"] if mailbox else "From",
+                )
+                if (
+                    _identifier(meta) != msg_id
+                    or not _allowed(meta, label, self.sender)
+                    or (mailbox and not _authenticated(meta, self.sender))
+                    or (since and not since < _received(meta) <= self.http.clock())
+                ):
+                    skipped += 1
                     continue
                 full = self._read(path, 60, format="full")
             except Fault as exc:
                 if exc.status == 404:
                     continue
                 raise
-            if _identifier(full) != msg_id or not _allowed(full, label, self.sender):
+            if (
+                _identifier(full) != msg_id
+                or not _allowed(full, label, self.sender)
+                or (mailbox and not _authenticated(full, self.sender))
+                or (since and _received(full) != _received(meta))
+            ):
+                skipped += 1
                 continue
+            if since:
+                received_at[msg_id] = _received(full)
             body = dict(_body(full["payload"]))
             mime = "text/html" if "text/html" in body else "text/plain"
             if mime not in body:
@@ -195,4 +256,4 @@ class Gmail:
                 raise Fault("TEMPLATE_DRIFT") from None
             deliveries.append((msg_id, result))
         self.http.authorize()
-        return MailBatch(cursor, tuple(deliveries), recovered)
+        return MailBatch(cursor, tuple(deliveries), recovered, received_at, skipped)

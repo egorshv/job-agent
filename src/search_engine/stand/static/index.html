@@ -52,6 +52,9 @@
       <label class="field" id="presets">Шаблон поиска
         <span class="select"><select id="preset" aria-label="Шаблон поиска"></select><svg><use href="#down"/></svg></span>
       </label>
+      <label class="field" id="liveSource" hidden>Источник вакансий
+        <span class="select"><select id="provider" aria-label="Источник вакансий"></select><svg><use href="#down"/></svg></span>
+      </label>
       <fieldset><legend>Рынок</legend>
         <div class="markets">
           <label><input type="radio" name="market" value="INTERNATIONAL" checked><span><svg><use href="#globe"/></svg>Международный</span></label>
@@ -67,8 +70,8 @@
         <label for="exclude">Исключить</label>
         <div class="terms" id="negative"><input id="exclude" maxlength="100" placeholder="+ Добавить слово" autocomplete="off"></div>
       </div>
-      <fieldset><legend>Источники</legend><div id="sources"></div></fieldset>
-      <p id="disclosure" hidden>В Himalayas отправятся до трёх поисковых фраз. Исключения применяются локально. Показываем только открытые вакансии Worldwide.</p>
+      <fieldset id="demoSources"><legend>Источники</legend><div id="sources"></div></fieldset>
+      <p id="disclosure" hidden></p>
       <p id="validation" role="alert" hidden></p>
       <button id="submit" type="submit" disabled><svg><use href="#search"/></svg><span>Найти вакансии</span></button>
     </form>
@@ -100,9 +103,9 @@
 <dialog id="guide">
   <div class="row"><h2>Как работает поиск</h2><button aria-label="Закрыть" id="dismiss"><svg><use href="#close"/></svg></button></div>
   <p><b>Demo</b> использует 17 тестовых публикаций. Попробуйте шаблон «Python · Россия», чтобы увидеть, как две публикации объединяются в одну вакансию.</p>
-  <p><b>Live</b> запрашивает первую страницу Himalayas по каждой фразе и проверяет до 12 карточек. Подтверждённые вакансии хранятся во временной базе и участвуют в следующих поисках до 15 минут. Источник может кешировать поиск до четырёх часов.</p>
+  <p><b>Live</b> проверяет один источник за запуск. Выберите площадку, отредактируйте фразы и нажмите кнопку поиска. У каждой площадки свой рынок, кеш и очередь. При смене источника восстанавливаются его начальные параметры.</p>
   <p>Достаточно одной фразы в названии. Любое слово или фраза из исключений убирает совпадение. В отчёте видны причины отсева и состояние источников.</p>
-  <p>JSON предназначен для личного использования. Не передавайте данные Himalayas третьим лицам. При остановке базы её содержимое удаляется.</p>
+  <p>JSON предназначен для личного использования. Не передавайте выгрузки третьим лицам. При остановке базы её содержимое удаляется.</p>
 </dialog>
 </body>
 </html>

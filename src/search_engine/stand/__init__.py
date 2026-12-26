@@ -17,7 +17,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from search_engine.bootstrap import Problem
 from search_engine.domain.freshness import observation_status
 from search_engine.ports import InvalidQuery, SnapshotGone
+from search_engine.providers.local_jobs import CREDIT, valid_link
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
+from search_engine.stand.sources import LIVE, describe, readiness, service_key
+from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
@@ -31,11 +34,14 @@ class Search(BaseModel):
     exclude_keywords: list[Term] = Field(default_factory=list, max_length=12)
     sources: list[Source] = Field(min_length=1, max_length=4)
     public_read: bool = False
+    private_read: bool = False
 
 
-def view(service, mode, run_id):
+def view(service, mode, run_id, source="P12"):
     run = service.get(mode, run_id)
     data = {"mode": mode, "id": str(run_id), "status": run.status, "warnings": run.warnings}
+    if mode == "live":
+        data["source"] = source
     if not run.report:
         return data
     report = run.report
@@ -93,16 +99,16 @@ def view(service, mode, run_id):
         }
         if mode == "live":
             if (
-                row.job_status != "OPEN"
-                or row.route.provider_id != "P12"
+                any(r.route.provider_id != source for r in refs)
+                or row.job_status != ("UNKNOWN" if source != "P12" else "OPEN")
                 or not row.link_permitted
-                or not row.application_url
-                or not row.attribution_url
+                or not valid_link(source, row.application_url)
+                or row.attribution_url != CREDIT[source]
             ):
                 raise SnapshotGone
             item.update(
                 url=row.application_url,
-                status=row.job_status,
+                status="LISTED" if source != "P12" else row.job_status,
                 attribution=row.attribution_url,
                 checked_at=row.collected_at,
                 valid_until=row.valid_until,
@@ -110,7 +116,22 @@ def view(service, mode, run_id):
         items.append(item)
     if len(items) != report["unique"]:
         raise SnapshotGone
-    if mode == "live":
+    if mode == "live" and source != "P12":
+        # The evidence time is the source timestamp, potentially hours before
+        # the request. Only count matching versions actually written by this run.
+        ids = [UUID(record["ingest_id"]) for record in report["ingests"]]
+        obs = t.observation.c
+        with service.db.connect() as conn:
+            data["stats"]["verified_now"] = conn.scalar(
+                sa.select(sa.func.count())
+                .select_from(t.observation)
+                .where(
+                    obs.owner == mode,
+                    obs.ingest_id.in_(ids),
+                    obs.observation_id.in_([g.representative for g in result.results]),
+                )
+            )
+    elif mode == "live":
         data["stats"]["verified_now"] = sum(
             item["checked_at"] >= datetime.fromisoformat(run.started_at) for item in items
         )
@@ -185,32 +206,57 @@ def create_app(runtime=start):
 
     @app.get("/api/settings")
     def settings():
-        return {"sources": SOURCES, "cases": {r["id"]: r["request"] for r in CASES["runs"]}}
+        return {
+            "sources": SOURCES,
+            "live": describe(app.state.services),
+            "cases": {r["id"]: r["request"] for r in CASES["runs"]},
+        }
 
     @app.post("/api/{mode}/runs", status_code=202)
     def submit(mode: Mode, body: Search):
-        service = app.state.services[mode]
-        payload = body.model_dump(exclude={"sources", "public_read"})
-        service.search.normalize(payload)
-        snapshot_id = None
+        source = body.sources[0]
         if mode == "live":
-            if not body.public_read or body.sources != ["P12"] or body.market != "INTERNATIONAL":
+            if (
+                body.public_read != (source == "P12")
+                or body.private_read != (source != "P12")
+                or len(body.sources) != 1
+                or source not in LIVE
+                or body.market != LIVE[source].market
+            ):
                 raise Problem(422, "PUBLIC_SCOPE")
             if len(body.title_keywords) > 3:
                 raise Problem(422, "TOO_MANY_TERMS")
-        else:
-            if body.public_read:
-                raise Problem(422, "PUBLIC_SCOPE")
+            if issue := readiness(app.state.services, source):
+                raise Problem(409, issue)
+        elif body.public_read or body.private_read or not set(body.sources) <= ROUTES.keys():
+            raise Problem(422, "PUBLIC_SCOPE")
+        service = app.state.services[service_key(source) if mode == "live" else mode]
+        payload = body.model_dump(exclude={"sources", "public_read", "private_read"})
+        service.search.normalize(payload)
+        snapshot_id = None
+        if mode == "demo":
             routes = tuple(ROUTES[p] for p in dict.fromkeys(body.sources))
             snapshot_id = service.store.capture(
                 mode, routes, service.clock(), service.policy
             ).snapshot_id
         accepted = service.submit(mode, payload, snapshot_id=snapshot_id)
-        return {"id": accepted.search_run_id, "status": accepted.status}
+        path = f"{mode}/runs/{accepted.search_run_id}"
+        if mode == "live":
+            path += f"?source={source}"
+        return {"id": accepted.search_run_id, "status": accepted.status, "path": path}
 
     @app.get("/api/{mode}/runs/{run_id}")
-    def result(mode: Mode, run_id: UUID):
-        return view(app.state.services[mode], mode, run_id)
+    def result(mode: Mode, run_id: UUID, source: Source | None = None):
+        if mode == "demo":
+            if source is not None:
+                raise Problem(422, "PUBLIC_SCOPE")
+            return view(app.state.services[mode], mode, run_id)
+        source = source or "P12"  # Backwards-compatible with the initial stand.
+        if source not in LIVE:
+            raise Problem(422, "PUBLIC_SCOPE")
+        if issue := readiness(app.state.services, source):
+            raise Problem(409, issue)
+        return view(app.state.services[service_key(source)], mode, run_id, source)
 
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
     return app

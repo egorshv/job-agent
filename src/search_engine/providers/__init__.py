@@ -141,6 +141,16 @@ class Registry:
         return instance
 
     @classmethod
+    def local_pilot(cls, route: Route) -> Self:
+        """The stand has exactly one owner-authorized route per isolated schema."""
+        if (route.provider_id, route.channel) not in {("P14", "XML"), ("P03", "EMAIL")}:
+            return cls.authorized(route)
+        instance = cls()
+        instance._active[(route.provider_id, route.channel)] = route
+        instance._pilot = route
+        return instance
+
+    @classmethod
     def synthetic(
         cls,
         routes: Iterable[Route],

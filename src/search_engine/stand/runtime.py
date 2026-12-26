@@ -2,6 +2,7 @@
 
 import json
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from threading import Event, Thread
@@ -14,12 +15,16 @@ from search_engine.bootstrap import Service, now
 from search_engine.bootstrap.access import Credentials
 from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import Permits
+from search_engine.bootstrap.scheduled import ScheduledRead
 from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
+from search_engine.providers.local_jobs import read_feed, read_mail
+from search_engine.stand.sources import LIVE, FeedAccess, MailAccess, configured, service_key, token
 from search_engine.storage import migrate
 from search_engine.storage.ingest import seed
 from search_engine.storage.lifecycle import purge
+from search_engine.transport.http import Fault
 
 DATABASE = "postgresql+psycopg://postgres@/search_local?host=/var/run/postgresql"
 CASES = json.loads(
@@ -77,41 +82,81 @@ def demo_service(db):
     )
 
 
-def live_service(db, *, transport=None):
-    # Only this disposable, same-operator UI uses the public API. Deliberately
-    # omit deliver, descriptions, account credentials and production registries.
+@dataclass(frozen=True)
+class LocalLimits:
+    route: Route
+    grants: tuple[Grant, ...]
+    per_minute: int
+    per_day: int
+
+
+def live_service(db, *, provider="P12", transport=None, access=None):
     at = now()
-    route = Route(provider_id="P12", channel="REST", policy_revision="local-public-v1")
-    permits = Permits(
-        operator="local",
-        territory="local",
-        pages=1,
-        per_minute=30,
-        per_day=300,
-        grants=tuple(
-            Grant(
-                owner="live",
-                route=route,
-                operation=op,
-                operator="local",
-                territory="local",
-                purpose="LOCAL_SEARCH",
-                basis="Himalayas §113, private local search in tmpfs",
-                verdict="ALLOW",
-                start=at,
-                end=at + timedelta(days=1),
-                fields=BASE_FIELDS
-                | {"source_url", "company_name", "application_url", "attribution_url"},
-            )
-            for op in ("fetch", "process", "store", "search")
-        ),
+    if provider != "P12" and access is None:
+        access = configured(provider)
+    if not (
+        (provider == "P12" and access is None)
+        or (provider == "P14" and isinstance(access, FeedAccess))
+        or (provider == "P03" and isinstance(access, MailAccess))
+    ):
+        raise Fault("CONFIG_INVALID")
+    route = Route(
+        provider_id=provider,
+        channel=ROUTES[provider].channel,
+        policy_revision=access.revision() if access else "local-public-v1",
     )
+    end = at + timedelta(days=1)
+    grants = tuple(
+        Grant(
+            owner="live",
+            route=route,
+            operation=op,
+            operator="local",
+            territory="local",
+            purpose="LOCAL_SEARCH",
+            basis=access.basis if access else "Himalayas §113, private local search in tmpfs",
+            verdict="ALLOW",
+            start=at,
+            end=min(end, access.approved_until) if access else end,
+            fields=BASE_FIELDS
+            | {"source_url", "company_name", "application_url", "attribution_url"},
+        )
+        for op in ("fetch", "process", "store", "search")
+    )
+    if provider == "P12":
+        permits = Permits(
+            operator="local", territory="local", pages=1, per_minute=30, per_day=300, grants=grants
+        )
+        ingestion = LiveSearch(db, permits, now, transport=transport, interactive=True)
+    else:
+        feed = provider == "P14"
+        limits = (
+            LocalLimits(route, grants, 1, 6) if feed else LocalLimits(route, grants, 5000, 60000)
+        )
+
+        def read(http, cursor):
+            # A queued job must not use credentials from a changed configuration.
+            if configured(provider).revision() != route.policy_revision:
+                raise Fault("RESTART_REQUIRED")
+            if feed:
+                return read_feed(http, cursor, access)
+            return read_mail(http, cursor, access, token())
+
+        ingestion = ScheduledRead(
+            db,
+            limits,
+            now,
+            read=read,
+            interval=timedelta(hours=access.interval_hours) if feed else timedelta(minutes=15),
+            transport=transport,
+            feed=True,
+        )
     return Service(
         db,
         credentials=Credentials({}),
-        registry=Registry.authorized(route),
-        policy=permits.policy(),
-        ingestion=LiveSearch(db, permits, now, transport=transport, interactive=True),
+        registry=Registry.local_pilot(route),
+        policy=Policy(grants),
+        ingestion=ingestion,
     )
 
 
@@ -133,19 +178,30 @@ def start():
     engines, threads, services = [], [], {}
     stop = Event()
     try:
-        for name, factory in (("demo", demo_service), ("live", live_service)):
+        for provider in (None, *LIVE):
+            name = service_key(provider) if provider else "demo"
+            owner = "live" if provider else "demo"
+            try:
+                access = configured(provider) if provider else None
+            except Fault:
+                continue  # settings reports the reason without exposing input
+            schema = name + "_" + access.revision().replace("-", "_") if access else name
             with admin.begin() as conn:
-                conn.execute(sa.schema.CreateSchema(name, if_not_exists=True))
+                conn.execute(sa.schema.CreateSchema(schema, if_not_exists=True))
             engine = sa.create_engine(
                 DATABASE,
-                connect_args={"options": "-csearch_path=" + name},
+                connect_args={"options": "-csearch_path=" + schema},
                 hide_parameters=True,
                 pool_pre_ping=True,
             )
             engines.append(engine)
             migrate(engine)
-            services[name] = factory(engine)
-            thread = Thread(target=worker, args=(services[name], name, stop), daemon=True)
+            services[name] = (
+                live_service(engine, provider=provider, access=access)
+                if provider
+                else demo_service(engine)
+            )
+            thread = Thread(target=worker, args=(services[name], owner, stop), daemon=True)
             threads.append(thread)
             thread.start()
         yield services, threads

@@ -2,15 +2,15 @@
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
-from uuid import UUID
 
 from search_engine.domain.freshness import FOUR_HOUR_FEED, FreshnessInput, calculate_freshness
 from search_engine.domain.market import GeoEvidence, classify
 from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
+from search_engine.providers.batch import Batch
 from search_engine.transport.http import Cursors, Fault, Http
 
 _API = "https://himalayas.app/jobs/api"
@@ -18,19 +18,6 @@ _GUID = re.compile(r"https://himalayas\.app(/companies/[a-zA-Z0-9_-]+/jobs/[a-zA
 _FIELDS = frozenset({"source_url", "application_url", "attribution_url", "company_name"})
 _STATUS_TTL = timedelta(minutes=15)
 type Status = Literal["OPEN", "CLOSED", "UNKNOWN"]
-
-
-@dataclass(frozen=True)
-class Batch:
-    observations: tuple[Observation, ...] = field(repr=False)
-    received: int
-    invalid: int
-    duplicates: int
-    pages: int
-    truncated: bool
-    warnings: tuple[str, ...]
-    attempts: tuple[UUID, ...]
-    skipped: int = 0
 
 
 def _timestamp(number) -> datetime:
