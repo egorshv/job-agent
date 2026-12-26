@@ -152,3 +152,42 @@ def test_generation_published_once_complete(engine):
     publish(page("initial", [row("old")], generation=1), {"old"})
     publish(page("first", [row("one")], generation=2, publish=False), {"old"})
     publish(page("second", [row("two")], generation=2, expected_revision=1), {"one", "two"})
+
+
+def test_p12_close_removes_old_content_across_scopes(engine):
+    from search_engine.ports import SnapshotGone
+    from search_engine.storage import PostgresStore
+
+    route = Route(provider_id="P12", channel="REST", policy_revision="1")
+    store = PostgresStore(engine)
+    policy = Policy.synthetic("x", [route], AT)
+    samples = []
+
+    def accept(scope, seconds, status):
+        at = AT + timedelta(seconds=seconds)
+        item = row(at=at, job_status=status, job_description="remove me").model_copy(
+            update={"route": route}
+        )
+        p = Page(route=route, delivery_key=scope, items=(item,), account_ref="a", scope=scope)
+        lease = lease_for(engine)
+        with engine.begin() as conn:
+            return commit_page(conn, lease, p, at, policy)
+
+    for sec in (1, 2):
+        accept(str(sec), sec, "OPEN")
+        samples.append(store.capture("x", (route,), AT + timedelta(seconds=sec), policy))
+    accept("closure", 3, "CLOSED")
+    now = AT + timedelta(seconds=3)
+    with engine.connect() as conn:
+        saved = conn.execute(sa.select(t.observation)).one()
+        assert saved.status == "CLOSED"
+        assert saved.body["job_description"] is None
+        assert saved.body["job_title"] == "[CLOSED]"
+        assert saved.retain_until == now + timedelta(minutes=15)
+        assert max(conn.scalars(sa.select(t.snapshot.c.expires_at))) == now
+    for s in samples:
+        with pytest.raises(SnapshotGone):
+            store.read("x", s.snapshot_id, now, policy)
+    assert accept("older", 2, "OPEN").identity_conflict == 1
+    assert accept("unknown", 4, "UNKNOWN").identity_conflict == 1
+    assert accept("reopened", 5, "OPEN").new == 1

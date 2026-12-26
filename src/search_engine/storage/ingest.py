@@ -143,6 +143,41 @@ def _pairs(keys):
     )
 
 
+def _close_publication(conn, owner, listing_id, at):
+    """A P12 closure applies to the listing, even if a different query found it."""
+    c = t.observation.c
+    ids = sa.select(c.observation_id).where(c.owner == owner, c.listing_id == listing_id)
+    members = t.snapshot_member.c
+    affected = sa.select(members.snapshot_id).where(
+        members.owner == owner, members.observation_id.in_(ids)
+    )
+    snap = t.snapshot.c
+    conn.execute(
+        t.snapshot.update()
+        .where(snap.owner == owner, snap.snapshot_id.in_(affected))
+        .values(expires_at=sa.func.least(snap.expires_at, at))
+    )
+    conn.execute(t.observation.delete().where(c.owner == owner, c.listing_id == listing_id))
+
+
+def _marker(row):
+    # Keep only the short-lived evidence needed to prevent stale reappearance.
+    return Observation(
+        route=row.route,
+        source_key=row.source_key,
+        namespace=row.namespace,
+        observation_id=row.observation_id,
+        job_id=row.job_id,
+        job_status="CLOSED",
+        job_title="[CLOSED]",
+        job_market=(),
+        market_reason="CLOSED",
+        collected_at=row.collected_at,
+        retain_until=min(row.retain_until, row.collected_at + timedelta(minutes=15)),
+        link_permitted=False,
+    )
+
+
 def _apply_items(conn, owner, page, at, until, *, synthetic):
     rid = route_id(page.route)
     keys = {(o.namespace, o.source_key) for o in page.items}
@@ -194,6 +229,20 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
         by_job[row.job_id][row.namespace] = row.external_key
     obs = t.observation.c
     previous = {}
+    current = {}
+    if listings and page.route.provider_id == "P12":
+        # Reads and writes are fenced by the publication lock shared by every scope.
+        rows = conn.execute(
+            sa.select(obs.listing_id, obs.last_seen_at, obs.status)
+            .where(
+                obs.owner == owner,
+                obs.listing_id.in_([k for k, _ in listings.values()]),
+                obs.superseded_at.is_(None),
+            )
+            .distinct(obs.listing_id)
+            .order_by(obs.listing_id, obs.last_seen_at.desc(), obs.observation_id)
+        )
+        current = {r.listing_id: r for r in rows}
     if listings:
         latest = sa.select(t.observation).where(
             obs.owner == owner,
@@ -212,6 +261,20 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
     for o in page.items:
         key = o.namespace, o.source_key
         lid, linked = listings.get(key, (uuid4(), None))
+        closing = page.route.provider_id == "P12" and o.job_status == "CLOSED"
+        if closing:
+            o = _marker(o)
+        latest = current.get(lid)
+        if latest and (
+            latest.last_seen_at > o.collected_at
+            or (
+                latest.status == "CLOSED"
+                and not closing
+                and (o.job_status != "OPEN" or latest.last_seen_at == o.collected_at)
+            )
+        ):
+            counts["identity_conflict"] += 1
+            continue
         old = previous.get(lid)
         terms = dict(o.identity_keys)
         decision = decide_identity(
@@ -230,7 +293,9 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
             counts["unchanged" if seen[key] == fingerprint else "identity_conflict"] += 1
             continue
         seen[key] = fingerprint
-        if old:
+        if closing:
+            _close_publication(conn, owner, lid, o.collected_at)
+        elif old:
             if old.content_hash == fingerprint:
                 counts["unchanged"] += 1
                 if o.collected_at > old.last_seen_at:
