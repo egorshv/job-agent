@@ -259,6 +259,8 @@ snapshot_member = table(
     col("snapshot_id", UUID, key=True),
     col("observation_id", UUID, key=True),
     col("job_id", UUID),
+    col("witness_at", UTC),
+    col("valid_until", UTC, optional=True),
     ref("snapshot", "snapshot_id"),
     ref("observation", "observation_id"),
     ref("job", "job_id"),
