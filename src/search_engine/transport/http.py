@@ -72,6 +72,8 @@ class Http:
             raise Fault("INVALID_CONFIG")
         self._direct = False
         if transport is None:
+            if getattr(policy, "synthetic_only", False):
+                raise Fault("SYNTHETIC_ONLY")
             proxies = getproxies()
             proxy = None if proxy_bypass(self.host) else proxies.get("https") or proxies.get("all")
             self._direct = proxy is None
