@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+: "${COMPOSE_PROJECT_NAME:?select the project}"
+: "${SE_SECRETS:?select the private directory}"
+file=${1:?encrypted output path}
+test ! -e "$file"
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+tmp=$(mktemp "$file.XXXXXX")
+trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"; rm -f -- "$tmp"' EXIT
+docker compose exec -T db pg_dump -U postgres -d search -Fc --no-owner --no-privileges \
+  | gpg --batch --pinentry-mode loopback --passphrase-file "$SE_SECRETS/backup_key" \
+        --symmetric --cipher-algo AES256 --output - > "$tmp"
+test -s "$tmp"
+ln "$tmp" "$file"

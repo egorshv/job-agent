@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Restore exclusively into a fresh project and volume, with no publicly reachable process.
+set -euo pipefail
+umask 077
+: "${COMPOSE_PROJECT_NAME:?select the new isolated project}"
+: "${SE_SECRETS:?select the private directory}"
+file=${1:?encrypted input path}
+test -s "$file" && test -s "$SE_SECRETS/revocations.json" || exit 2
+test -z "$(docker compose ps --all --quiet)"
+test -z "$(docker volume ls -q --filter label=com.docker.compose.project="$COMPOSE_PROJECT_NAME")"
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+trap 'gpgconf --kill all; rm -rf -- "$GNUPGHOME"' EXIT
+docker compose up --wait db
+gpg --batch --pinentry-mode loopback --passphrase-file "$SE_SECRETS/backup_key" --decrypt "$file" \
+  | docker compose exec -T db pg_restore --exit-on-error --single-transaction --no-owner \
+        --no-privileges -U postgres -d search
+# Replay the independent journal before starting the HTTP process or worker.
+docker compose run --rm --no-deps migrate
+echo "Restored in isolation. Verify the journal and database before starting services."
