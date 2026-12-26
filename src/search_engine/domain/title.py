@@ -4,8 +4,8 @@ import unicodedata as ud
 from dataclasses import dataclass
 from typing import Literal
 
-from search_engine.api.spec import REQUEST
 from search_engine.ports import InvalidQuery, Query
+from search_engine.ports.schema import REQUEST
 
 VERSION = "title-v1"
 UNICODE_VERSION = ud.unidata_version
