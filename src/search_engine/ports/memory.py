@@ -41,13 +41,15 @@ class MemoryStore:
             raise
 
     def capture(self, owner, routes, at, policy):
-        routes = tuple(r for r in routes if policy.check(owner, r, "search", at).allowed)
+        checks = {r: policy.check(owner, r, "search", at) for r in routes}
+        routes = tuple(r for r, decision in checks.items() if decision.allowed)
+        deadlines = [checks[r].valid_until for r in routes if checks[r].valid_until]
         rows = tuple(o for o in self.observations if o.route in routes and o.retain_until > at)
         result = Snapshot(
             owner=owner,
             as_of=at,
             generation=policy.generation,
-            expires_at=min([at + timedelta(days=7), *(o.retain_until for o in rows)]),
+            expires_at=min([at + timedelta(days=7), *deadlines, *(o.retain_until for o in rows)]),
             observations=rows,
             routes=routes,
         )

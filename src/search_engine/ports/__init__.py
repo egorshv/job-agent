@@ -177,6 +177,7 @@ class Evaluation(Record):
 class IngestFacts(Record):
     ingest_id: UUID = Field(default_factory=uuid4)
     provider_id: Provider
+    status: Literal["SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"] = "SUCCEEDED"
     received: int = 0
     invalid: int = 0
     new: int = 0

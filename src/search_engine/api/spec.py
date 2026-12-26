@@ -1,24 +1,12 @@
 """Generate OpenAPI 3.1 from the approved JSON Schema files. No provider access."""
 
 import json
-from pathlib import Path
 from uuid import UUID
 
-from jsonschema import Draft202012Validator, FormatChecker
-
 from search_engine.ports import Query, Record, Status
+from search_engine.ports.schema import PAGE, REQUEST, ROOT
 
-ROOT = Path(__file__).resolve().parents[3] / "docs/job-search-engine/contracts"
-
-
-def load(name):
-    schema = json.loads((ROOT / f"{name}.schema.json").read_text())
-    Draft202012Validator.check_schema(schema)
-    return Draft202012Validator(schema, format_checker=FormatChecker())
-
-
-REQUEST = load("search-request")
-PAGE = load("result-page")
+__all__ = ["PAGE", "REQUEST", "ROOT", "Accepted", "RunView", "spec"]
 
 
 class Accepted(Record):
