@@ -56,6 +56,7 @@ def claim(
     ttl: timedelta = timedelta(minutes=2),
     *,
     owner: str | None = None,
+    task_id: UUID | None = None,
 ) -> Lease | None:
     if ttl <= timedelta():
         raise ValueError("nonpositive lease")
@@ -74,6 +75,8 @@ def claim(
     )
     if owner is not None:
         query = query.where(c.owner == owner)
+    if task_id is not None:
+        query = query.where(c.task_id == task_id)
     key = conn.execute(query).one_or_none()
     if key is None:
         return None

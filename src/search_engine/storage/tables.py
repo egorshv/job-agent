@@ -321,3 +321,27 @@ search_result = table(
     ref("job", "job_id"),
     ref("observation", "representative", "observation_id"),
 )
+
+# Account debits are shared by primary and fallback routes using the same key.
+quota_debit = table(
+    "quota_debit",
+    col("budget_key", key=True),
+    col("window_seconds", sa.Integer, key=True),
+    col("charged_at", UTC, key=True),
+    col("units", sa.Integer),
+    sa.CheckConstraint("units > 0 AND window_seconds > 0"),
+)
+schedule = table(
+    "schedule",
+    col("route_id", key=True),
+    col("account_ref", key=True),
+    col("scope", key=True),
+    col("interval_seconds", sa.Integer),
+    col("next_at", UTC),
+    col("active_id", UUID, optional=True),
+    col("last_success", UTC, optional=True),
+    col("missed", sa.Integer, default="0"),
+    col("schema_errors", sa.Integer, default="0"),
+    sa.CheckConstraint("interval_seconds > 0 AND missed >= 0 AND schema_errors >= 0"),
+)
+sa.Index("ix_schedule_next_at", schedule.c.next_at)

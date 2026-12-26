@@ -62,7 +62,7 @@ def purge(conn: sa.Connection, owner: str, at: datetime) -> dict[str, int]:
 
     drop(t.snapshot, s.snapshot_id.in_(victims))
     drop(t.observation, expired)
-    for table in (t.checkpoint, t.inbox, t.page_receipt, t.ingest_run):
+    for table in (t.checkpoint, t.inbox, t.page_receipt, t.ingest_run, t.schedule):
         drop(table, table.c.route_id.in_(revoked))
     # Shared identities outlive a removed source only when independently evidenced.
     drop(
