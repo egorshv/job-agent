@@ -6,8 +6,13 @@ from uuid import UUID
 
 from sqlalchemy import Connection, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
 
 from search_engine.storage.tables import task
+
+
+class QueueBusy(SQLAlchemyError):
+    """Retry the enclosing transaction rather than spinning under contention."""
 
 
 class LeaseLost(Exception):
@@ -36,7 +41,7 @@ def enqueue(
         index_elements=[c.owner, c.kind, c.work_key], index_where=c.done_at.is_(None)
     ).returning(c.task_id)
     # A subscriber has no UPDATE privilege. Retry if the winner finished between statements.
-    while True:
+    for _ in range(4):
         task_id = conn.scalar(statement)
         if task_id is not None:
             return task_id
@@ -47,6 +52,7 @@ def enqueue(
         )
         if existing is not None:
             return existing
+    raise QueueBusy("ACTIVE_WORK_CHURN")
 
 
 def claim(
