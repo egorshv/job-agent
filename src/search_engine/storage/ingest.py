@@ -43,6 +43,15 @@ def _lock(conn, keys, namespace=1):
     )
 
 
+def _guard_route(conn: sa.Connection, owner: str, rid: str) -> None:
+    """Serialize inbox and page writers against durable revocation until commit."""
+    conn.execute(
+        sa.text("select pg_advisory_xact_lock_shared(3,hashtext(:key))"), {"key": owner + ":" + rid}
+    )
+    if conn.scalar(sa.select(t.revocation.c.route_id).filter_by(owner=owner, route_id=rid)):
+        raise PermissionError("REVOKED")
+
+
 def accept_event(
     conn: sa.Connection,
     owner: str,
@@ -59,6 +68,7 @@ def accept_event(
         "account_ref": account_ref,
         "event_key": event_key,
     }
+    _guard_route(conn, owner, key["route_id"])
     work_key = _digest(key)
     _lock(conn, [work_key])
     previous = conn.execute(sa.select(t.inbox).filter_by(**key)).one_or_none()
@@ -87,10 +97,7 @@ class Page(Record):
 
 
 def _check(conn, owner, page, at, policy):
-    if conn.scalar(
-        sa.select(t.revocation.c.route_id).filter_by(owner=owner, route_id=route_id(page.route))
-    ):
-        raise PermissionError("REVOKED")
+    _guard_route(conn, owner, route_id(page.route))
     fields = frozenset(
         name
         for name in (
@@ -321,9 +328,6 @@ def _record(conn, owner, page, at, policy, *, synthetic=False):
     ):
         raise Conflict("INVALID_OBSERVATION")
     rid = route_id(page.route)
-    conn.execute(
-        sa.text("select pg_advisory_xact_lock_shared(3,hashtext(:key))"), {"key": owner + ":" + rid}
-    )
     until = _check(conn, owner, page, at, policy)
     partition = {
         "owner": owner,

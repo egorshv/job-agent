@@ -20,9 +20,12 @@ def revoke(conn: sa.Connection, owner: str, route: Route, at: datetime):
     )
     key = {"owner": owner, "route_id": rid}
     result = conn.execute(
-        insert(t.revocation).values(**key, revoked_at=at).on_conflict_do_nothing()
+        insert(t.revocation)
+        .values(**key, revoked_at=at)
+        .on_conflict_do_nothing()
+        .returning(t.revocation.c.route_id)
     )
-    if result.rowcount:
+    if result.scalar_one_or_none() is not None:
         conn.execute(t.purge_task.insert().values(**key, due_at=at))
 
 
