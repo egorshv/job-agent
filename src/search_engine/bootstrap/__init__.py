@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from search_engine.api.spec import Accepted, RunView
+from search_engine.bootstrap.replay import Replay
 from search_engine.policy import Policy
 from search_engine.ports import Query, SnapshotGone
 from search_engine.ports.memory import NoNetwork
@@ -66,6 +67,7 @@ class Service:
         self.store = store or PostgresStore(engine)
         self.worker_store = store or CachedStore(engine)
         self.search = Engine()
+        self._replay = Replay()
         if not 1 <= page_size <= 100 or (cursor_secret is not None and len(cursor_secret) < 32):
             raise ValueError("Invalid delivery configuration")
         self.page_size, self.cursor_secret = page_size, cursor_secret
@@ -247,8 +249,11 @@ class Service:
                 for p in plans
             )
         self._update(lease, "MATCHING")
-        result = self.search.evaluate(query, snapshot)
-        report = self.search.report(snapshot, result, plans, facts)
+        if row.snapshot_id and not facts:
+            result, report = self._replay.run(self.search, query, snapshot, plans)
+        else:
+            result = self.search.evaluate(query, snapshot)
+            report = self.search.report(snapshot, result, plans, facts)
         self._update(lease, "FINALIZING")
         identity = {"owner": owner, "search_run_id": run_id}
         with self.db.begin() as conn:
