@@ -1,0 +1,32 @@
+{
+  "version": "1.0",
+  "search_run_id": "00000000-0000-4000-8000-000000000001",
+  "snapshot_id": "00000000-0000-4000-8000-000000000002",
+  "as_of": "2026-12-26T08:00:00Z",
+  "projection_version": 1,
+  "market": "RU",
+  "matching_rule_version": "title-v1",
+  "report": {
+    "status": "COMPLETED", "coverage": "LIMITED",
+    "warnings": ["SYNTHETIC_FIXTURE", "FEED_SUBSET"],
+    "unique_deliverable": 1, "sources": ["P14"]
+  },
+  "items": [{
+    "job_id": "00000000-0000-4000-8000-000000000003",
+    "job_title": "Senior Python-разработчик",
+    "company_name": "Пример",
+    "job_market": ["RU"], "market_reason": "EXPLICIT_HIRING_COUNTRY",
+    "job_status": "UNKNOWN", "freshness": "FRESH", "valid_until": "2026-12-26T12:00:00Z",
+    "sources": [{
+      "reference": "00000000-0000-4000-8000-000000000004",
+      "provider_id": "P14", "channel": "XML", "source_url": "https://jobs.example.org/42",
+      "collected_at": "2026-12-26T07:55:00Z", "policy_revision": "synthetic-1"
+    }],
+    "match": {
+      "matching_status": "MATCH", "matched_keywords": ["python разработчик"],
+      "matching_source_reference": "00000000-0000-4000-8000-000000000004"
+    },
+    "usage": {"purpose": "LOCAL_DOWNSTREAM", "external_transfer": false, "external_llm": false, "visible_attribution": false}
+  }],
+  "next_cursor": null
+}
