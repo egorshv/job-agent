@@ -5,6 +5,7 @@ description = "Private job search and ingestion service"
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "alembic>=1.14,<2",
+  "defusedxml>=0.7.1,<1",
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
   "jsonschema[format]>=4.23,<5",
