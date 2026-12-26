@@ -1,0 +1,204 @@
+"""Exercise the same owner UI, queue, client and DB as compose, with a mock origin only."""
+
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from search_engine.stand import create_app
+from search_engine.stand.runtime import CASES, SOURCES, demo_service, live_service
+
+pytestmark = pytest.mark.postgres
+REQUEST = {
+    "market": "INTERNATIONAL",
+    "title_keywords": ["Engineer"],
+    "exclude_keywords": ["Intern"],
+    "sources": ["P12"],
+    "public_read": True,
+}
+
+
+@contextmanager
+def ui(mode, service):
+    @contextmanager
+    def runtime():
+        yield {mode: service}, []
+
+    with TestClient(
+        create_app(runtime), base_url="http://localhost", headers={"X-Search-Stand": "1"}
+    ) as client:
+        yield client
+
+
+def run(client, service, mode, query):
+    path = f"/api/{mode}/runs"
+    accepted = client.post(path, json=query)
+    assert accepted.status_code == 202
+    path += "/" + accepted.json()["id"]
+    assert client.get(path).json()["status"] == "QUEUED"
+    assert service.work_once()
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    return path, response.json()
+
+
+def card(slug, title="Backend Engineer", **changes):
+    url = "https://himalayas.app/companies/example/jobs/" + slug
+    at = datetime.now(UTC)
+    return {
+        "guid": url,
+        "title": title,
+        "companyName": "Example",
+        "locationRestrictions": [],
+        "pubDate": int(at.timestamp()),
+        "expiryDate": int((at + timedelta(hours=2)).timestamp()),
+        "applicationLink": url + "?utm_source=api",
+        "description": "not-for-export",
+        **changes,
+    }
+
+
+def test_stand_demo_presets_and_isolation(engine):
+    service = demo_service(engine)
+    with ui("demo", service) as client:
+        assert client.get("/").status_code == 200
+        for case in CASES["runs"]:
+            query = case["request"] | {"sources": list(SOURCES)}
+            _, data = run(client, service, "demo", query)
+            assert data["stats"]["attempts"] == 0
+            assert data["status"] == "COMPLETED"
+            assert len(data["items"]) == len(case["jobs"])
+            assert all("url" not in row for row in data["items"])
+        query = CASES["runs"][0]["request"] | {"sources": ["P14"]}
+        _, data = run(client, service, "demo", query)
+        assert data["stats"]["duplicates"] == 0
+        assert data["items"][0]["sources"] == ["P14"]
+        assert client.post("/api/demo/runs", json=REQUEST).status_code == 422
+
+
+def test_stand_confirmed_jobs_cache_and_expiry(engine):
+    calls = []
+    listing = card("backend")
+    other = [
+        card("closed"),
+        card("missing"),
+        card("junior", "Intern Engineer"),
+        card("restricted", locationRestrictions=["Ireland"]),
+    ]
+
+    def respond(req):
+        calls.append(req)
+        assert req.url.host == "himalayas.app" and "authorization" not in req.headers
+        if req.url.path.endswith("/search"):
+            assert dict(req.url.params) == {
+                "worldwide": "true",
+                "page": "1",
+                "q": "engineer",
+                "sort": "recent",
+            }
+            return httpx.Response(200, json={"jobs": [listing, listing, *other]})
+        slug = req.url.path.split("/")[-1]
+        if slug in ("closed", "missing"):
+            return httpx.Response(410 if slug == "closed" else 404)
+        return httpx.Response(
+            200, json={"job": next(c for c in [listing, *other] if c["guid"].endswith("/" + slug))}
+        )
+
+    service = live_service(engine, transport=httpx.MockTransport(respond))
+    with ui("live", service) as client:
+        path, data = run(client, service, "live", REQUEST)
+        assert data["stats"]["received"] == data["stats"]["attempts"] == len(calls) == 6
+        assert data["stats"]["verified_now"] == data["stats"]["unique"] == 1
+        assert data["stats"]["reasons"]["EXCLUDED"] == 1
+        assert "not-for-export" not in str(data)
+        (row,) = data["items"]
+        assert row["status"] == "OPEN" and row["url"] == listing["applicationLink"]
+        assert row["attribution"] == "https://himalayas.app"
+        _, cached = run(client, service, "live", REQUEST)
+        assert cached["stats"]["attempts"] == cached["stats"]["verified_now"] == 0
+        assert len(calls) == 6 and cached["items"] == data["items"]
+        service.clock = lambda: datetime.now(UTC) + timedelta(minutes=16)
+        assert client.get(path).status_code == 410
+
+
+def test_public_route_requires_deliberate_local_post(engine):
+    service = live_service(
+        engine, transport=httpx.MockTransport(lambda req: pytest.fail("network"))
+    )
+    with ui("live", service) as client:
+        path = "/api/live/runs"
+        for change in (
+            {"public_read": False},
+            {"market": "RU"},
+            {"sources": ["P03"]},
+            {"sources": []},
+            {"title_keywords": ["a", "b", "c", "d"]},
+            {"url": "other"},
+            {"exclude_keywords": ["engineer"]},
+        ):
+            assert client.post(path, json=REQUEST | change).status_code == 422
+        assert (
+            client.post(path, json=REQUEST, headers={"Origin": "https://example.org"}).status_code
+            == 403
+        )
+        assert client.post(path, json=REQUEST, headers={"Host": "example.org"}).status_code == 400
+        client.headers.pop("X-Search-Stand")
+        assert client.post(path, json=REQUEST).status_code == 403
+        assert not service.work_once()
+
+
+def test_live_origin_failure_never_becomes_demo(engine):
+    def offline(req):
+        raise httpx.ConnectError("private diagnostic")
+
+    service = live_service(engine, transport=httpx.MockTransport(offline))
+    with ui("live", service) as client:
+        _, data = run(client, service, "live", REQUEST)
+        assert data["status"] == "FAILED" and "NETWORK_ERROR" in data["warnings"]
+        assert data["stats"]["attempts"] == 1 and "items" not in data
+        assert "private diagnostic" not in str(data)
+
+
+def test_interactive_call_limit_prioritizes_titles(engine):
+    cards = [card(str(i), "Designer") for i in range(19)] + [card("19")]
+
+    def respond(req):
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"jobs": cards})
+        return httpx.Response(200, json={"job": cards[int(req.url.path.split("/")[-1])]})
+
+    service = live_service(engine, transport=httpx.MockTransport(respond))
+    with ui("live", service) as client:
+        _, data = run(client, service, "live", REQUEST)
+        assert data["stats"]["attempts"] == 13 and data["stats"]["received"] == 20
+        assert data["stats"]["verified_now"] == 1
+        assert "STATUS_LIMIT" in data["warnings"]
+
+
+def test_unrelated_cached_vacancies_cannot_mask_a_failed_search(engine):
+    def respond(req):
+        if req.url.params.get("q") == "designer":
+            raise httpx.ConnectError("offline")
+        if req.url.path.endswith("/search"):
+            return httpx.Response(200, json={"jobs": [card("test")]})
+        return httpx.Response(200, json={"job": card("test")})
+
+    service = live_service(engine, transport=httpx.MockTransport(respond))
+    with ui("live", service) as client:
+        _, valid = run(client, service, "live", REQUEST)
+        assert len(valid["items"]) == 1
+        _, failed = run(client, service, "live", REQUEST | {"title_keywords": ["Designer"]})
+        assert failed["status"] == "FAILED" and "NETWORK_ERROR" in failed["warnings"]
+        assert "items" not in failed
+
+
+def test_invalid_page_never_passes_as_empty_search(engine):
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"jobs": [{}]}))
+    service = live_service(engine, transport=transport)
+    with ui("live", service) as client:
+        _, data = run(client, service, "live", REQUEST)
+        assert data["status"] == "FAILED" and "SCHEMA_ERROR" in data["warnings"]
+        assert "items" not in data

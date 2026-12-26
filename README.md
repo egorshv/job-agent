@@ -2,10 +2,20 @@
 
 ## Job Search Engine
 
+Запустите стенд из корня проекта с установленным Docker Compose v2.
+
+```sh
+docker compose up
+```
+
+Откройте [поиск вакансий](http://127.0.0.1:8765). **Demo** сразу покажет пять тестовых вакансий. В **Live** нажмите «Искать в Himalayas» для запроса к публичному API. Временная база очищается при остановке. Используйте стенд только на своём компьютере.
+
+[Инструкция и проверка Live](docs/job-search-engine/local-stand.md)
+
 [Архитектура v1.0](docs/job-search-engine/README.md) · [17 ADR](docs/job-search-engine/adr/README.md) · [План параллельной разработки](docs/job-search-engine/plan.md)
 
 Интеграционная ветка — `feature/search-engine`. Рабочие ветки агентов ответвляются от неё и возвращаются в неё. Локальный поиск, очередь, защищённая выдача и стенд Compose реализованы и проверены. Производственные подключения выключены.
 
 [Запуск и тесты](DEVELOPMENT.md) · [Протоколы проверок](docs/job-search-engine/progress.md) · [Условия подключения](config/providers/README.md)
 
-[Запуск Docker Compose](ops/README.md) · [Нагрузочный тест](tests/performance/results.json) · [Клиенты источников](config/providers/clients.md)
+[Отдельный стенд с TLS](ops/README.md) · [Нагрузочный тест](tests/performance/results.json) · [Клиенты источников](config/providers/clients.md)

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Restore exclusively into a fresh project and volume, with no publicly reachable process.
 set -euo pipefail
+export COMPOSE_FILE=compose.secure.yaml
 umask 077
 : "${COMPOSE_PROJECT_NAME:?select the new isolated project}"
 : "${SE_SECRETS:?select the private directory}"

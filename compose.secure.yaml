@@ -1,0 +1,107 @@
+x-app: &app
+  image: ${SE_IMAGE:?build a local image with ops/build}
+  pull_policy: never
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [database]
+  user: "${SE_UID:-1000}:${SE_UID:-1000}"
+  logging: &logs
+    driver: local
+    options: {max-size: "5m", max-file: "2"}
+
+services:
+  db:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    command: [postgres, -c, lock_timeout=5s, -c, statement_timeout=60s, -c, idle_in_transaction_session_timeout=60s, -c, log_min_error_statement=panic, -c, log_parameter_max_length_on_error=0]
+    environment:
+      POSTGRES_DB: search
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [database]
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -d, search, -h, 127.0.0.1]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    logging: *logs
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    command: [python, ops/admin.py]
+    secrets: [db_owner_url, db_api_url, db_worker_url, revocations]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    <<: *app
+    networks: [database, frontend]
+    environment:
+      SEARCH_HOST: 0.0.0.0
+      SEARCH_DATABASE_URL_FILE: /run/secrets/db_api_url
+      SEARCH_OPERATOR_TOKEN_FILE: /run/secrets/operator
+      SEARCH_RECIPIENT_TOKEN_FILE: /run/secrets/recipient
+      SEARCH_CURSOR_SECRET_FILE: /run/secrets/cursor
+    secrets: [db_api_url, operator, recipient, cursor]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready',timeout=2)"]
+      interval: 4s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  worker:
+    <<: *app
+    command: [python, -m, search_engine, worker]
+    environment:
+      SEARCH_DATABASE_URL_FILE: /run/secrets/db_worker_url
+    secrets: [db_worker_url]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, ops/admin.py, ready]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    restart: unless-stopped
+
+  edge:
+    image: nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    entrypoint: [nginx, -g, "daemon off;"]
+    user: "${SE_UID:-1000}:${SE_UID:-1000}"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [frontend, loopback]
+    read_only: true
+    tmpfs: [/tmp]
+    ports: ["127.0.0.1:${SE_PORT:-18443}:8443"]
+    volumes: ["./ops/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    secrets: [cert, key]
+    depends_on:
+      api: {condition: service_healthy}
+    logging: *logs
+    restart: unless-stopped
+
+networks:
+  database: {internal: true}
+  frontend: {internal: true}
+  loopback: {}
+volumes:
+  pgdata: {}
+secrets:
+  db_password: {file: "${SE_SECRETS:?set private directory}/db_password"}
+  db_owner_url: {file: "${SE_SECRETS}/db_owner_url"}
+  db_api_url: {file: "${SE_SECRETS}/db_api_url"}
+  db_worker_url: {file: "${SE_SECRETS}/db_worker_url"}
+  operator: {file: "${SE_SECRETS}/operator"}
+  recipient: {file: "${SE_SECRETS}/recipient"}
+  cursor: {file: "${SE_SECRETS}/cursor"}
+  key: {file: "${SE_SECRETS}/key"}
+  cert: {file: "${SE_SECRETS}/cert"}
+  revocations: {file: "${SE_SECRETS}/revocations.json"}

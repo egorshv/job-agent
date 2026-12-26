@@ -1,0 +1,219 @@
+"""Local operator UI. This app is intentionally separate from the v1 recipient API."""
+
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from search_engine.bootstrap import Problem
+from search_engine.domain.freshness import observation_status
+from search_engine.ports import InvalidQuery, SnapshotGone
+from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
+
+type Mode = Literal["demo", "live"]
+type Term = Annotated[str, Field(min_length=1, max_length=100)]
+type Source = Literal["P12", "P02", "P03", "P14"]
+
+
+class Search(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    market: Literal["RU", "INTERNATIONAL"]
+    title_keywords: list[Term] = Field(min_length=1, max_length=12)
+    exclude_keywords: list[Term] = Field(default_factory=list, max_length=12)
+    sources: list[Source] = Field(min_length=1, max_length=4)
+    public_read: bool = False
+
+
+def view(service, mode, run_id):
+    run = service.get(mode, run_id)
+    data = {"mode": mode, "id": str(run_id), "status": run.status, "warnings": run.warnings}
+    if not run.report:
+        return data
+    report = run.report
+    data.update(
+        request=run.request,
+        stats={
+            key: report[key]
+            for key in (
+                "snapshot",
+                "MATCH",
+                "duplicates",
+                "unique",
+                "reasons",
+                "attempts",
+                "received",
+                "invalid",
+                "duration_seconds",
+                "as_of",
+            )
+        },
+        providers={p: state for p, state in report["outcomes"].items() if state != "skipped"},
+    )
+    if run.status not in ("COMPLETED", "PARTIAL"):
+        return data
+    if mode == "live":
+        # Other searches can leave unrelated rows in the shared live corpus.
+        # Their presence alone must not turn a failed refresh into zero matches.
+        failed = any(i["status"] == "FAILED" for i in report["ingests"])
+        if failed and not report["unique"]:
+            return {**data, "status": "FAILED"}
+        if report["received"] and report["received"] == report["invalid"]:
+            return {**data, "status": "FAILED", "warnings": ["SCHEMA_ERROR", *run.warnings]}
+    at = service.clock()
+    snapshot = service.store.read(mode, run.snapshot_id, at, service.policy)
+    unavailable = service.store.unavailable(mode, run.snapshot_id, at)
+    rows = {r.observation_id: r for r in snapshot.observations}
+    result = service.search.evaluate(run.normalized, snapshot)
+    matches = {e.observation_id: e.matched_keywords for e in result.evidence}
+    items = []
+    for group in result.results:
+        refs = [rows[ref] for ref in group.references]
+        if any(
+            r.observation_id in unavailable or observation_status(r, at) != "FRESH" for r in refs
+        ):
+            raise SnapshotGone
+        row = rows[group.representative]
+        item = {
+            "job_id": str(group.job_id),
+            "title": row.job_title,
+            "company": row.company_name,
+            "sources": sorted({r.route.provider_id for r in refs}),
+            "matched": matches[group.representative],
+            "conflict": group.title_conflict,
+            "titles": [r.job_title for r in refs],
+        }
+        if mode == "live":
+            if (
+                row.job_status != "OPEN"
+                or row.route.provider_id != "P12"
+                or not row.link_permitted
+                or not row.application_url
+                or not row.attribution_url
+            ):
+                raise SnapshotGone
+            item.update(
+                url=row.application_url,
+                status=row.job_status,
+                attribution=row.attribution_url,
+                checked_at=row.collected_at,
+                valid_until=row.valid_until,
+            )
+        items.append(item)
+    if len(items) != report["unique"]:
+        raise SnapshotGone
+    if mode == "live":
+        data["stats"]["verified_now"] = sum(
+            item["checked_at"] >= datetime.fromisoformat(run.started_at) for item in items
+        )
+    return {**data, "items": items}
+
+
+def error(code, status):
+    return JSONResponse({"code": code}, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+def create_app(runtime=start):
+    @asynccontextmanager
+    async def lifespan(app):
+        with runtime() as (services, workers):
+            app.state.services, app.state.workers = services, workers
+            yield
+
+    app = FastAPI(lifespan=lifespan, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        # Block cross-origin reads and writes, including simple form POSTs.
+        if request.url.path.startswith("/api/"):
+            origin = request.headers.get("origin")
+            if request.headers.get("x-search-stand") != "1" or (
+                origin is not None and origin != f"http://{request.headers.get('host')}"
+            ):
+                return error("LOCAL_ONLY", 403)
+            if request.method == "POST":
+                size = request.headers.get("content-length", "")
+                if not size.isdecimal() or len(size) > 5 or int(size) > 16384:
+                    return error("INVALID_STRUCTURE", 413)
+                if request.headers.get("content-type", "").split(";")[0] != "application/json":
+                    return error("INVALID_STRUCTURE", 415)
+        response = await call_next(request)
+        response.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
+                "X-Content-Type-Options": "nosniff",
+                "Referrer-Policy": "no-referrer",
+            }
+        )
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        return error("INVALID_STRUCTURE", 422)
+
+    @app.exception_handler(Problem)
+    async def problem(request, exc):
+        return error(exc.code, exc.status)
+
+    @app.exception_handler(InvalidQuery)
+    async def invalid_term(request, exc):
+        return error(exc.code, 422)
+
+    @app.exception_handler(SnapshotGone)
+    async def expired(request, exc):
+        return error("SNAPSHOT_GONE", 410)
+
+    @app.get("/health")
+    def health():
+        for thread in app.state.workers:
+            if not thread.is_alive():
+                return error("WORKER_OFFLINE", 503)
+        for service in app.state.services.values():
+            with service.db.connect() as conn:
+                conn.execute(sa.text("SELECT 1"))
+        return {"status": "ok"}
+
+    @app.get("/api/settings")
+    def settings():
+        return {"sources": SOURCES, "cases": {r["id"]: r["request"] for r in CASES["runs"]}}
+
+    @app.post("/api/{mode}/runs", status_code=202)
+    def submit(mode: Mode, body: Search):
+        service = app.state.services[mode]
+        payload = body.model_dump(exclude={"sources", "public_read"})
+        service.search.normalize(payload)
+        snapshot_id = None
+        if mode == "live":
+            if not body.public_read or body.sources != ["P12"] or body.market != "INTERNATIONAL":
+                raise Problem(422, "PUBLIC_SCOPE")
+            if len(body.title_keywords) > 3:
+                raise Problem(422, "TOO_MANY_TERMS")
+        else:
+            if body.public_read:
+                raise Problem(422, "PUBLIC_SCOPE")
+            routes = tuple(ROUTES[p] for p in dict.fromkeys(body.sources))
+            snapshot_id = service.store.capture(
+                mode, routes, service.clock(), service.policy
+            ).snapshot_id
+        accepted = service.submit(mode, payload, snapshot_id=snapshot_id)
+        return {"id": accepted.search_run_id, "status": accepted.status}
+
+    @app.get("/api/{mode}/runs/{run_id}")
+    def result(mode: Mode, run_id: UUID):
+        return view(app.state.services[mode], mode, run_id)
+
+    app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
+    return app
+
+
+app = create_app()

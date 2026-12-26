@@ -13,7 +13,8 @@ from search_engine.worker.scheduler import Budget, Limit, Scheduler
 
 
 class LiveSearch:
-    def __init__(self, db, permits, clock, token=None, *, transport=None):
+    def __init__(self, db, permits, clock, token=None, *, transport=None, interactive=False):
+        self.interactive = interactive
         self.db, self.permits, self.clock = db, permits, clock
         self.token, self.transport = token, transport
 
@@ -33,7 +34,10 @@ class LiveSearch:
             return ()
         scope = sha256(json.dumps(sorted(phrases)).encode()).hexdigest()
         scheduler = Scheduler(self.db, policy, self.clock)
-        ticket = scheduler.acquire(owner, r, "p12", scope, interval=timedelta(hours=4))
+        # Local UI status checks expire after 15 minutes. Do not serve four-hour
+        # search-cache hits as proof that a vacancy remains open.
+        interval = timedelta(minutes=14) if self.interactive else timedelta(hours=4)
+        ticket = scheduler.acquire(owner, r, "p12", scope, interval=interval)
         if ticket is None:
             return ()
         if not ticket.lease:
@@ -64,10 +68,24 @@ class LiveSearch:
         )
         attempts = []
         try:
-            with Http(owner, r, policy, self.clock, budget, transport=self.transport) as http:
+            with Http(
+                owner,
+                r,
+                policy,
+                self.clock,
+                budget,
+                transport=self.transport,
+                total_seconds=75 if self.interactive else None,
+                retries=0 if self.interactive else 2,
+            ) as http:
                 attempts = http.attempts
                 client = Himalayas(
-                    http, token=self.token, max_pages=self.permits.pages, verify_status=True
+                    http,
+                    token=self.token,
+                    max_pages=self.permits.pages,
+                    verify_status=True,
+                    worldwide=self.interactive,
+                    max_checks=12 if self.interactive else None,
                 )
                 batch = client.search(phrases)
             page = Page(
@@ -78,7 +96,7 @@ class LiveSearch:
                 expected_revision=ticket.revision,
                 delivery_key=str(ticket.ingest_id),
                 items=batch.observations,
-                rejected=("INVALID_RECORD",) * batch.invalid,
+                rejected=("INVALID_RECORD",) * batch.invalid + ("STATUS_LIMIT",) * batch.skipped,
             )
             facts = scheduler.publish(ticket, page)
         except (Fault, PermissionError, ValueError) as exc:

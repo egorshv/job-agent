@@ -30,6 +30,7 @@ class Batch:
     truncated: bool
     warnings: tuple[str, ...]
     attempts: tuple[UUID, ...]
+    skipped: int = 0
 
 
 def _timestamp(number) -> datetime:
@@ -96,11 +97,16 @@ class Himalayas:
         *,
         max_pages: int = 5,
         verify_status: bool = True,
+        worldwide: bool = False,
+        max_checks: int | None = None,
     ):
         if (http.route.provider_id, http.route.channel) != ("P12", "REST"):
             raise Fault("WRONG_ROUTE")
         if type(max_pages) is not int or not 1 <= max_pages <= 5:
             raise Fault("INVALID_CONFIG")
+        if max_checks is not None and max_checks < 1:
+            raise Fault("INVALID_CONFIG")
+        self.worldwide, self.max_checks = worldwide, max_checks
         self.http, self._token = http, token
         self.max_pages, self.verify_status = max_pages, verify_status
 
@@ -144,6 +150,8 @@ class Himalayas:
                 params = {"limit": 20}
                 if phrase is not None:
                     params = {"q": phrase, "page": page, "sort": "recent"}
+                    if self.worldwide:
+                        params["worldwide"] = "true"
                 elif cursor is not None:
                     params["cursor"] = cursor
                 self.http.authorize(_FIELDS)
@@ -180,17 +188,34 @@ class Himalayas:
         if invalid:
             warnings.append("INVALID_CARD")
         observations = []
-        for card in cards.values():
+        pending = list(cards.values())
+        skipped = checks = 0
+        if self.max_checks is not None:
+            # Search also returns description hits. Prioritize exact title candidates
+            # under a small interactive budget. Final matching uses the verified title.
+            terms = [normalize_title(term) for term in phrases if term]
+            pending.sort(
+                key=lambda c: (
+                    not any(f" {term} " in f" {normalize_title(c.title)} " for term in terms)
+                )
+            )
+        for card in pending:
             status: Status = "UNKNOWN"
             if card.expires <= self.http.clock():
                 status = "CLOSED"
             elif self.verify_status:
+                if self.max_checks is not None and checks >= self.max_checks:
+                    skipped += 1
+                    continue
+                checks += 1
                 status, current = self._status(card.guid)
                 if current:
                     card = current
             if status == "UNKNOWN":
                 warnings.append("STATUS_NOT_FOUND" if self.verify_status else "STATUS_UNVERIFIED")
             observations.append(self._map(card, status))
+        if skipped:
+            warnings.append("STATUS_LIMIT")
         self.http.authorize(_FIELDS)
         return Batch(
             tuple(observations),
@@ -201,6 +226,7 @@ class Himalayas:
             truncated,
             tuple(dict.fromkeys(warnings)),
             tuple(self.http.attempts[start:]),
+            skipped,
         )
 
     def _map(self, card: _Card, status: Status) -> Observation:

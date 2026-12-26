@@ -1,0 +1,19 @@
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS deps
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=secret,id=build_ca \
+    if [ -f /run/secrets/build_ca ]; then export SSL_CERT_FILE=/run/secrets/build_ca PIP_CERT=/run/secrets/build_ca; fi && \
+    pip install --no-cache-dir --disable-pip-version-check uv==0.13.9 && \
+    uv sync --locked --no-dev --no-install-project --no-cache --no-python-downloads
+
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/src PATH=/app/.venv/bin:$PATH
+COPY --from=deps /app/.venv .venv/
+COPY --chown=1000:1000 migrations/ migrations/
+COPY --chown=1000:1000 docs/job-search-engine/contracts/ docs/job-search-engine/contracts/
+COPY --chown=1000:1000 src/ src/
+# ZIP and Windows checkouts do not always preserve Git symlinks.
+COPY --chown=1000:1000 docs/job-search-engine/contracts/ src/search_engine/ports/contracts/
+USER 1000:1000
+CMD ["python", "-m", "uvicorn", "search_engine.stand:app", "--host", "0.0.0.0", "--port", "8765", "--no-access-log", "--no-proxy-headers"]

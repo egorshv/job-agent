@@ -1,9 +1,11 @@
-# Локальный стенд Search Engine
+# Защищённый стенд Search Engine
+
+Для интерактивного [поиска Demo и Live](../docs/job-search-engine/local-stand.md) служит корневой `compose.yaml`. Команды ниже используют `compose.secure.yaml` через `COMPOSE_FILE`. Выполняйте их в отдельном терминале.
 
 Профиль Compose предназначен для Linux x86-64 с Python 3.12, uv, Docker Compose v2, GnuPG 2, Git и OpenSSL. Потребуются свободный порт на loopback и место для образов. Все команды выполнять из корня рабочей копии. Секреты создаются вне репозитория. Запускать под обычным пользователем. Образ собирается из выбранного коммита и зафиксированных зависимостей, его сборочная сеть отключена. Первый вызов uv и загрузка базовых образов могут потребовать доступа к реестрам.
 
 ```bash
-export COMPOSE_PROJECT_NAME=searchdev SE_PORT=18443
+export COMPOSE_FILE=compose.secure.yaml COMPOSE_PROJECT_NAME=searchdev SE_PORT=18443
 export SE_IMAGE=search-engine:$(git rev-parse --short HEAD)
 export SE_UID=$(id -u) SE_SECRETS="$HOME/.local/share/searchdev-secrets"
 mkdir -p "$(dirname "$SE_SECRETS")"

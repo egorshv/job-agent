@@ -130,8 +130,10 @@ class Http:
         sleep: Callable[[float], None] = time.sleep,
         deadline: float = 20.0,
         retries: int = 2,
+        total_seconds: float | None = None,
     ):
         self.owner, self.route, self.policy, self.clock = owner, route, policy, clock
+        self._stop = time.monotonic() + total_seconds if total_seconds is not None else None
         self.reserve, self.max_bytes = reserve, max_bytes
         self._sleep, self.deadline, self.retries = sleep, deadline, retries
         self.attempts: list[UUID] = []
@@ -207,6 +209,8 @@ class Http:
                 raise Fault("INVALID_ETAG")
             headers["If-None-Match"] = etag
         stop = time.monotonic() + self.deadline
+        if self._stop is not None:
+            stop = min(stop, self._stop)
         for attempt in range(self.retries + 1):
             try:
                 return self._attempt(target, headers, units, accepted, stop)
