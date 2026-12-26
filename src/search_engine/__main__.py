@@ -19,7 +19,6 @@ from search_engine.bootstrap.permits import load_permits
 from search_engine.storage.lifecycle import purge
 from search_engine.worker.queue import LeaseLost
 
-
 logger = logging.getLogger(__name__)
 
 
