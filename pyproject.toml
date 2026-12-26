@@ -1,0 +1,38 @@
+[project]
+name = "job-search-engine"
+version = "0.1.0"
+description = "Private job search and ingestion service"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "alembic>=1.14,<2",
+  "fastapi>=0.115,<1",
+  "httpx>=0.28,<1",
+  "jsonschema[format]>=4.23,<5",
+  "psycopg[binary]>=3.2,<4",
+  "pydantic>=2.10,<3",
+  "sqlalchemy>=2.0,<2.1",
+  "uvicorn>=0.34,<1",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3,<10",
+  "pytest-socket>=0.7,<1",
+  "ruff>=0.11,<1",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "search_engine"
+
+[tool.pytest.ini_options]
+addopts = "--disable-socket --allow-unix-socket --allow-hosts=127.0.0.1,::1 --strict-markers"
+testpaths = ["tests"]
+markers = ["postgres: isolated local PostgreSQL required", "load: opt-in performance measurements"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
