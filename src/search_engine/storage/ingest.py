@@ -127,6 +127,15 @@ def _many(conn, table, rows):
         conn.execute(insert(table).values(rows[i : i + 500]))
 
 
+def _pairs(keys):
+    """Bound query depth for large pages via parallel PostgreSQL arrays."""
+    pairs = list(keys)
+    return sa.select(
+        sa.func.unnest(sa.literal([k[0] for k in pairs], sa.ARRAY(sa.Text))),
+        sa.func.unnest(sa.literal([k[1] for k in pairs], sa.ARRAY(sa.Text))),
+    )
+
+
 def _apply_items(conn, owner, page, at, until, *, synthetic):
     rid = route_id(page.route)
     keys = {(o.namespace, o.source_key) for o in page.items}
@@ -147,7 +156,7 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
             listing.owner == owner,
             listing.provider_id == page.route.provider_id,
             link.until.is_(None),
-            sa.tuple_(listing.namespace, listing.source_key).in_(keys),
+            sa.tuple_(listing.namespace, listing.source_key).in_(_pairs(keys)),
         )
     )
     listings = {(r.namespace, r.source_key): (r.listing_id, r.job_id) for r in rows}
@@ -157,7 +166,7 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
         jobs.update(
             conn.scalars(
                 sa.select(ik.job_id).where(
-                    ik.owner == owner, sa.tuple_(ik.namespace, ik.external_key).in_(strong)
+                    ik.owner == owner, sa.tuple_(ik.namespace, ik.external_key).in_(_pairs(strong))
                 )
             )
         )
