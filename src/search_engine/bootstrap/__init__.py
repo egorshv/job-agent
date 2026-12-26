@@ -1,6 +1,7 @@
 """Transactional submission and worker orchestration. Network I/O is outside DB transactions."""
 
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -250,7 +251,7 @@ class Service:
         identity = {"owner": owner, "search_run_id": run_id}
         with self.db.begin() as conn:
             self._validate_manifest(conn, owner, snapshot.snapshot_id, self.clock())
-            _publish(conn, owner, run_id, result)
+            _publish(conn, owner, run_id, snapshot.snapshot_id, result)
             grouped = {}
             for plan in plans:
                 grouped.setdefault(plan.provider_id, []).append(plan.model_dump(mode="json"))
@@ -303,14 +304,40 @@ class Service:
             )
 
 
-def _publish(conn, owner, run_id, result):
+def _publish(conn, owner, run_id, snapshot_id, result):
     """COPY stays inside the same transaction as lease completion and visible status."""
+    pending = result.evidence
+    # When one empty reason dominates, PostgreSQL already has the other row
+    # attributes in the immutable manifest. Keep every rejection, avoid resending it.
+    if len(pending) >= 500:
+        counts = Counter(
+            e.reason for e in pending if not e.matched_keywords and not e.excluded_keywords
+        )
+        if counts:
+            reason, size = counts.most_common(1)[0]
+            if size > 0.8 * len(pending):
+                pending = [
+                    e
+                    for e in pending
+                    if e.reason != reason or e.matched_keywords or e.excluded_keywords
+                ]
+                with conn.connection.driver_connection.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO match_evidence(owner,search_run_id,observation_id,job_id,reason)
+                        SELECT owner, %s, observation_id, job_id, %s FROM snapshot_member
+                        WHERE owner=%s AND snapshot_id=%s AND NOT (observation_id = ANY(%s::uuid[]))
+                    """,
+                        (run_id, reason, owner, snapshot_id, [e.observation_id for e in pending]),
+                    )
+                    if cur.rowcount != size:
+                        raise SnapshotGone
     with conn.connection.driver_connection.cursor() as cur:
-        if result.evidence:
+        if pending:
             with cur.copy(
                 "COPY match_evidence(owner,search_run_id,observation_id,job_id,reason,matched_keywords,excluded_keywords) FROM STDIN"
             ) as sink:
-                for e in result.evidence:
+                for e in pending:
                     sink.write_row(
                         (
                             owner,

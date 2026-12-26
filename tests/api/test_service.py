@@ -137,3 +137,31 @@ def test_delivery_rechecks_live_grant(client_service):
     after = c.get(url, headers=token_headers(down)).json()
     assert after["report"]["sources"] == [] and after["items"] == []
     assert after["next_cursor"] is None
+
+
+def test_bulk_evidence_keeps_every_rejection(client_service, engine):
+    c, s, _, _ = client_service
+    rows = [
+        Observation(
+            route=ROUTE,
+            source_key=f"bulk-{i}",
+            job_title=f"Other {i}",
+            job_market=("RU",),
+            market_reason="Explicit",
+            collected_at=AT,
+            retain_until=AT + timedelta(days=8),
+            valid_until=AT + timedelta(hours=12),
+        )
+        for i in range(512)
+    ]
+    seed(engine, "u", rows, AT, s.policy)
+    start = c.post("/v1/search-runs", json=Q, headers={"X-Refresh-Mode": "local"})
+    assert s.work_once()
+    run = c.get(start.headers["location"]).json()
+    assert run["report"]["NO_INCLUDE"] == 512 and run["report"]["MATCH"] == 1
+    with engine.connect() as conn:
+        saved = conn.execute(sa.select(t.match_evidence)).all()
+    assert {e.observation_id for e in saved if e.reason == "NO_INCLUDE"} == {
+        r.observation_id for r in rows
+    }
+    assert [r.matched_keywords for r in saved if r.reason == "MATCH"] == [["python"]]
