@@ -18,3 +18,15 @@ def test_closed_without_secrets_and_separate_purposes():
     assert auth.verify(f"Basic {op}") is None
     assert auth.verify(f"Bearer {op} ") is None
     assert op not in repr(auth)
+
+
+def test_mounted_secret(tmp_path):
+    from search_engine.bootstrap.environment import settings
+
+    path = tmp_path / "secret"
+    token = token_urlsafe()
+    path.write_text(token + "\n")
+    config = {"SEARCH_OPERATOR_TOKEN_FILE": str(path)}
+    assert settings(config)["SEARCH_OPERATOR_TOKEN"] == token
+    with pytest.raises(ValueError):
+        settings(config | {"SEARCH_OPERATOR_TOKEN": token})

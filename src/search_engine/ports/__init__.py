@@ -189,6 +189,7 @@ class Evaluation(Record):
 
 
 class IngestFacts(Record):
+    route: Route | None = None
     ingest_id: UUID = Field(default_factory=uuid4)
     provider_id: Provider
     status: Literal["SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"] = "SUCCEEDED"

@@ -250,16 +250,24 @@ class Service:
         with self.db.begin() as conn:
             self._validate_manifest(conn, owner, snapshot.snapshot_id, self.clock())
             _publish(conn, owner, run_id, result)
+            grouped = {}
             for plan in plans:
+                grouped.setdefault(plan.provider_id, []).append(plan.model_dump(mode="json"))
+            if grouped:
                 conn.execute(
-                    t.run_provider.insert().values(
-                        **identity, provider_id=plan.provider_id, plan=plan.model_dump(mode="json")
-                    )
+                    t.run_provider.insert(),
+                    [
+                        {**identity, "provider_id": provider, "plan": {"legs": legs}}
+                        for provider, legs in grouped.items()
+                    ],
                 )
-            for fact in facts:
-                route = next(
+            for fact in {f.ingest_id: f for f in facts}.values():
+                routes = {
                     p.route for p in plans if p.route and p.route.provider_id == fact.provider_id
-                )
+                }
+                route = fact.route or (next(iter(routes)) if len(routes) == 1 else None)
+                if route is None or route not in routes:
+                    raise ValueError("AMBIGUOUS_INGEST_ROUTE")
                 conn.execute(
                     insert(t.ingest_run)
                     .values(

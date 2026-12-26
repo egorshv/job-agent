@@ -48,5 +48,5 @@ class SyntheticIngestion:
                     break
                 self.calls.append(Read(route=route, capability=capability, phrase=phrase))
             if len(self.calls) > start:
-                facts.append(IngestFacts(provider_id=route.provider_id))
+                facts.append(IngestFacts(provider_id=route.provider_id, route=route))
         return tuple(facts)
