@@ -3,10 +3,14 @@
 import json
 import socket
 import ssl
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
+from email.utils import parsedate_to_datetime
 from ipaddress import ip_address
 from urllib.request import getproxies, proxy_bypass
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -20,10 +24,69 @@ _ORIGINS = {
 
 
 class Fault(Exception):
-    def __init__(self, code: str, status: int | None = None):
+    def __init__(self, code: str, status: int | None = None, retry_after: float | None = None):
+        self.retry_after = retry_after
         self.code = code
         self.status = status
         super().__init__(code)
+
+
+_TRANSIENT = {"NETWORK_ERROR", "TIMEOUT", "TRUNCATED", "UNAVAILABLE"}
+
+
+def _delay(value: str | None, now: datetime) -> float | None:
+    if not value:
+        return None
+    if value.isascii() and value.isdecimal() and len(value) <= 12:
+        return float(value)
+    try:
+        return max(0, (parsedate_to_datetime(value) - now).total_seconds())
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+class Cursors:
+    """An opaque cursor may occur only once in a traversal."""
+
+    def __init__(self):
+        self._used: set[str] = set()
+
+    def advance(self, value: str) -> str:
+        if not isinstance(value, str) or not value or len(value) > 8192:
+            raise Fault("INVALID_CURSOR")
+        if value in self._used:
+            raise Fault("CURSOR_CYCLE")
+        self._used.add(value)
+        return value
+
+
+class Failover:
+    """Per approved pair and account. Both operations must use the gated transport."""
+
+    def __init__(self, approved: Callable[[], bool]):
+        self.approved = approved
+        self.on_reserve = False
+        self.events: list[str] = []
+
+    def run[T](
+        self, primary: Callable[[], T], reserve: Callable[[], T], *, reconciled: bool = False
+    ) -> T:
+        if not self.on_reserve or reconciled:
+            try:
+                result = primary()
+            except Fault as error:
+                if error.code not in _TRANSIENT or error.retry_after or not self.approved():
+                    raise
+                self.events.append("FALLBACK:" + error.code)
+                self.on_reserve = True
+            else:
+                if self.on_reserve:
+                    self.events.append("PRIMARY_RECOVERED")
+                    self.on_reserve = False
+                return result
+        if not self.approved():
+            raise Fault("RESERVE_BLOCKED")
+        return reserve()
 
 
 @dataclass(frozen=True)
@@ -64,16 +127,23 @@ class Http:
         *,
         transport: httpx.MockTransport | None = None,
         max_bytes: int = 8 * 1024 * 1024,
+        sleep: Callable[[float], None] = time.sleep,
+        deadline: float = 20.0,
+        retries: int = 2,
     ):
         self.owner, self.route, self.policy, self.clock = owner, route, policy, clock
         self.reserve, self.max_bytes = reserve, max_bytes
+        self._sleep, self.deadline, self.retries = sleep, deadline, retries
+        self.attempts: list[UUID] = []
         self.host = _ORIGINS.get((route.provider_id, route.channel))
-        if not self.host or max_bytes < 1:
+        if not self.host or max_bytes < 1 or deadline <= 0 or not 0 <= retries <= 2:
             raise Fault("INVALID_CONFIG")
         self._direct = False
+        if getattr(policy, "synthetic_only", False) and not isinstance(
+            transport, httpx.MockTransport
+        ):
+            raise Fault("SYNTHETIC_ONLY")
         if transport is None:
-            if getattr(policy, "synthetic_only", False):
-                raise Fault("SYNTHETIC_ONLY")
             proxies = getproxies()
             proxy = None if proxy_bypass(self.host) else proxies.get("https") or proxies.get("all")
             self._direct = proxy is None
@@ -132,39 +202,86 @@ class Http:
             if not etag.isascii() or not etag.isprintable() or len(etag) > 512:
                 raise Fault("INVALID_ETAG")
             headers["If-None-Match"] = etag
+        stop = time.monotonic() + self.deadline
+        for attempt in range(self.retries + 1):
+            try:
+                return self._attempt(target, headers, units, accepted, stop)
+            except Fault as exc:
+                if attempt == self.retries or exc.code not in _TRANSIENT | {"RATE_LIMITED"}:
+                    raise
+                wait = exc.retry_after if exc.retry_after is not None else 0.5 * 2**attempt
+                if time.monotonic() + wait >= stop:
+                    raise
+                self._sleep(wait)
+        raise AssertionError("missing retry outcome")
+
+    def _attempt(self, target, headers, units, accepted, stop):
         self.authorize()
+        if time.monotonic() >= stop:
+            raise Fault("TIMEOUT")
         if not self.reserve(units):
             raise Fault("BUDGET_EXHAUSTED")
         try:
             if self._direct:
                 target = target.copy_with(host=_resolve(self.host))
+            remaining = stop - time.monotonic()
+            if remaining <= 0:
+                raise Fault("TIMEOUT")
             request = httpx.Request(
                 "GET",
                 target,
                 headers=headers,
                 extensions={
-                    "timeout": httpx.Timeout(15, connect=3).as_dict(),
+                    "timeout": httpx.Timeout(
+                        min(15, remaining), connect=min(3, remaining)
+                    ).as_dict(),
                     "sni_hostname": self.host,
                 },
             )
             self.authorize()
+            self.attempts.append(uuid4())
             response = self._transport.handle_request(request)
             try:
                 self.authorize()
-                return self._read(response, accepted)
+                result = self._read(response, accepted, stop)
+                self.authorize()
+                return result
             finally:
                 response.close()
+        except httpx.TimeoutException:
+            raise Fault("TIMEOUT") from None
+        except httpx.RemoteProtocolError:
+            raise Fault("TRUNCATED") from None
         except (httpx.HTTPError, OSError):
             raise Fault("NETWORK_ERROR") from None
 
-    def _read(self, response: httpx.Response, accepted: tuple[int, ...]) -> Reply:
+    def _read(self, response: httpx.Response, accepted: tuple[int, ...], stop: float) -> Reply:
         status = response.status_code
         if 300 <= status < 400 and status != 304:
             raise Fault("REDIRECT_BLOCKED", status)
+        after = _delay(response.headers.get("retry-after"), self.clock())
+        if status == 429:
+            raise Fault("RATE_LIMITED", status, after)
+        if status == 403 and self.route.channel == "EMAIL":
+            # Gmail distinguishes account throttling from an insufficient scope.
+            try:
+                data = Reply(status, self._body(response, stop)).json()
+                reasons = {e["reason"] for e in data["error"]["errors"]}
+            except (KeyError, TypeError, Fault):
+                reasons = set()
+            if reasons and reasons <= {"userRateLimitExceeded", "rateLimitExceeded"}:
+                raise Fault("RATE_LIMITED", status, after)
+        if status in (401, 403):
+            raise Fault("ACCESS_DENIED", status)
+        if 500 <= status < 600:
+            raise Fault("UNAVAILABLE", status, after)
         if status not in accepted:
             raise Fault("HTTP_ERROR", status)
         if status != 200:
             return Reply(status, b"")
+        return Reply(status, self._body(response, stop), response.headers.get("etag"))
+
+    def _body(self, response: httpx.Response, stop: float) -> bytes:
         if response.headers.get("content-encoding", "identity").lower() != "identity":
             raise Fault("ENCODING_BLOCKED")
         mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -183,9 +300,11 @@ class Http:
             if int(length) > self.max_bytes:
                 raise Fault("BODY_LIMIT")
         for chunk in response.stream:
+            if time.monotonic() >= stop:
+                raise Fault("TIMEOUT")
             if len(raw) + len(chunk) > self.max_bytes:
                 raise Fault("BODY_LIMIT")
             raw.extend(chunk)
         if length is not None and int(length) != len(raw):
             raise Fault("TRUNCATED")
-        return Reply(status, bytes(raw), response.headers.get("etag"))
+        return bytes(raw)

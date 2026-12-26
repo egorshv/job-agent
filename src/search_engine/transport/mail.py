@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 
-from .http import Fault, Http
+from .http import Cursors, Fault, Http
 
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me/"
 
@@ -114,17 +114,13 @@ class Gmail:
         return self.http.get(_BASE + path, params=params, units=units, token=self._token).json()
 
     def _pages(self, path, units, **params):
-        seen = set()
+        seen = Cursors()
         for _ in range(self.max_pages):
             page = self._read(path, units, **params)
             yield page
             if "nextPageToken" not in page:
                 return
-            token = page["nextPageToken"]
-            if not isinstance(token, str) or not token or token in seen:
-                raise Fault("CURSOR_CYCLE")
-            seen.add(token)
-            params["pageToken"] = token
+            params["pageToken"] = seen.advance(page["nextPageToken"])
         raise Fault("PAGE_LIMIT")
 
     def _changes(self, start, label, ids):
