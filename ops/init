@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# New local installation only. Never overwrite a working ledger or an existing key.
+set -euo pipefail
+umask 077
+: "${SE_SECRETS:?set a new private directory outside the repository}"
+case "$SE_SECRETS" in /*) ;; *) exit 2 ;; esac
+repo=$(git rev-parse --show-toplevel)
+case "$(realpath -m -- "$SE_SECRETS")" in "$repo"/* | "$repo") exit 2 ;; esac
+mkdir -m 700 -- "$SE_SECRETS"
+cd "$SE_SECRETS"
+for name in db_password operator recipient cursor backup_key; do
+    openssl rand -hex 32 > "$name"
+done
+# Local Compose bind mounts ignore uid/gid settings. The parent stays at 0700.
+chmod 0444 db_password
+printf 'postgresql+psycopg://postgres:%s@db/search\n' "$(cat db_password)" > db_owner_url
+for name in api worker; do
+    printf 'postgresql+psycopg://search_%s:%s@db/search\n' "$name" "$(openssl rand -hex 32)" > "db_${name}_url"
+done
+printf '%s\n' '{"owner":"local","routes":[]}' > revocations.json
+openssl req -x509 -newkey rsa:3072 -nodes -days 30 -subj /CN=localhost \
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout key -out cert 2>/dev/null
