@@ -125,3 +125,30 @@ def test_new_requisition_and_history():
     assert (
         revision(closed, b.model_copy(update={"job_status": "OPEN"}), unchanged=False) == "UPDATED"
     )
+
+
+def test_unversioned_late_closure_cannot_undo_later_confirmation():
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    latest = Observation(
+        route=Route(provider_id="P12", channel="REST", policy_revision="1"),
+        source_key="42",
+        job_title="A",
+        job_market=("RU",),
+        market_reason="HIRING",
+        job_status="OPEN",
+        updated_at=at,
+        collected_at=at + timedelta(hours=3),
+        retain_until=at + timedelta(days=1),
+    )
+    late = latest.model_copy(
+        update={"collected_at": at + timedelta(hours=2), "job_status": "CLOSED", "updated_at": None}
+    )
+    assert revision(latest, late, unchanged=False) == "REVIEW"
+    assert (
+        revision(
+            latest,
+            late.model_copy(update={"collected_at": at + timedelta(hours=4)}),
+            unchanged=False,
+        )
+        == "UPDATED"
+    )
