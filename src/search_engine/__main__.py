@@ -12,10 +12,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from search_engine.api import create_app
-from search_engine.bootstrap import Service
+from search_engine.bootstrap import Service, now
 from search_engine.bootstrap.access import Credentials
 from search_engine.bootstrap.environment import settings
+from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import load_permits
+from search_engine.policy.audit import PostgresAudit
+from search_engine.providers import Registry
 from search_engine.storage.lifecycle import purge
 from search_engine.worker.queue import LeaseLost
 
@@ -26,13 +29,24 @@ def configure(env, *, worker=False):
     cfg = settings(env)
     engine = create_engine(cfg["SEARCH_DATABASE_URL"], hide_parameters=True, pool_pre_ping=True)
     permits = load_permits(cfg)
+    options = {}
     if permits:
-        raise ValueError("P12 requires the registered live transport")
+        owner = permits.grants[0].owner
+        audit = PostgresAudit(
+            create_engine(cfg["SEARCH_DATABASE_URL"], hide_parameters=True), owner
+        )
+        options.update(registry=Registry.authorized(permits.route), policy=permits.policy(audit))
+        if worker:
+            options.update(
+                ingestion=LiveSearch(engine, permits, now, cfg.get("HIMALAYAS_API_KEY") or None)
+            )
     auth = Credentials.from_env({} if worker else cfg)
     secret = cfg.get("SEARCH_CURSOR_SECRET") or None
     if cfg.get("SEARCH_RECIPIENT_TOKEN") and not worker and not secret:
         raise ValueError("Recipient requires a cursor signing secret")
-    return Service(engine, credentials=auth, cursor_secret=secret.encode() if secret else None)
+    return Service(
+        engine, credentials=auth, cursor_secret=secret.encode() if secret else None, **options
+    )
 
 
 def worker_loop(service, owner):
