@@ -161,13 +161,17 @@ class Http:
     def __exit__(self, *_):
         self._transport.close()
 
-    def authorize(self, fields: frozenset[str] = frozenset()):
+    def authorize(self, fields: frozenset[str] = frozenset()) -> datetime | None:
+        deadlines = []
         for operation in ("fetch", "process", "store", "search"):
             decision = self.policy.check(
                 self.owner, self.route, operation, self.clock(), fields=fields
             )
             if not decision.allowed:
                 raise Fault("POLICY_BLOCKED")
+            if decision.valid_until:
+                deadlines.append(decision.valid_until)
+        return min(deadlines, default=None)
 
     def get(
         self,
