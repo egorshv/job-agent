@@ -141,8 +141,9 @@ class Service:
         )
 
     def results(self, actor, run_id, cursor=None):
-        self.get(actor.owner, run_id)
-        raise Problem(409, "DELIVERY_NOT_READY")
+        from search_engine.delivery import project
+
+        return project(self, actor, run_id, cursor)
 
     def _validate_manifest(self, conn, owner, snapshot_id, at):
         from search_engine.ports import Route

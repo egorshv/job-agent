@@ -119,3 +119,21 @@ def test_bad_input_no_writes(client_service, engine):
     assert not s.work_once()
     with engine.connect() as conn:
         assert not conn.scalar(sa.select(sa.func.count()).select_from(t.search_run))
+
+
+def test_delivery_rechecks_live_grant(client_service):
+    c, s, _, down = client_service
+    first = c.post("/v1/search-runs", json=Q, headers={"X-Refresh-Mode": "local"})
+    assert s.work_once()
+    url = first.headers["location"] + "/results"
+    assert c.get(url).status_code == 403
+    response = c.get(url, headers=token_headers(down))
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["report"]["unique_deliverable"] == 1 and len(data["items"]) == 1
+    assert "normalized" not in data and "plans" not in data["report"]
+    assert c.get(url + "?cursor=fake", headers=token_headers(down)).status_code == 409
+    s.policy.revoke("u", ROUTE, "deliver")
+    after = c.get(url, headers=token_headers(down)).json()
+    assert after["report"]["sources"] == [] and after["items"] == []
+    assert after["next_cursor"] is None
