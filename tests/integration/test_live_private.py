@@ -36,6 +36,8 @@ def configure(tmp_path, pid, **changes):
         )
     elif pid == "TG":
         data.update(channels=["@Job_Python", "geekjobs"])
+    elif pid in ("P16", "P17", "P18"):
+        data.update(boards={"acme": "Acme Labs"})
     elif pid == "P13" and changes.get("channel", "HTML") == "HTML":
         data.update(channel="HTML", category="development", max_pages=2)
     else:
@@ -107,13 +109,19 @@ def pilot(engine, pid, responder, monkeypatch):
         yield search
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG"])
+def test_live_source_list(access):
+    with ui({}) as client:
+        settings = client.get("/api/settings").json()["live"]
+        assert set(settings) == {"P12", "P14", "P03", "P13", "TG", "P16", "P17", "P18"}
+
+
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG", "P16", "P17", "P18"])
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        assert set(settings) == {"P12", "P14", "P03", "P13", "TG"}
         assert settings[pid]["issue"] == "CONFIG_REQUIRED"
         path = "/api/live/runs"
+        assert client.post(path, json=body(pid) | {"private_read": False}).status_code == 422
         assert client.post(path, json=body(pid) | {"public_read": True}).status_code == 422
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_REQUIRED"
         changes = {
@@ -121,6 +129,9 @@ def test_requires_local_opt_in(access, pid):
             "TG": {"channels": ["job_python/1"]},
             "P13": {"category": "../jobs"},
             "P03": {"verified_mail_filter": False},
+            "P16": {"boards": {}},
+            "P17": {"boards": {f"board{i}": "Acme" for i in range(9)}},
+            "P18": {"boards": {"../acme": "Acme"}},
         }[pid]
         configure(access, pid, **changes)
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
@@ -128,8 +139,8 @@ def test_requires_local_opt_in(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13"])
-def test_feed_and_mail_still_require_current_approval(access, pid):
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "P16", "P17", "P18"])
+def test_private_sources_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
         configure(access, pid, basis="")
@@ -902,3 +913,190 @@ def test_weekly_mail_backfill_uses_receipt_time(engine, access, monkeypatch):
         (item,) = result["items"]
         assert item["date_kind"] == "received"
         assert item["date"] == item["checked_at"]
+
+
+BOARD_ID = "708673ec-5745-42fe-803e-650b5729a694"
+
+
+def greenhouse_jobs(slug):
+    job = {
+        "id": 42,
+        "title": "Python Developer",
+        "location": {"name": "Warsaw, Poland"},
+        "absolute_url": f"https://boards.greenhouse.io/{slug}/jobs/42",
+        "updated_at": "2025-01-15T10:00:00+01:00",
+    }
+    return {"jobs": [job], "meta": {"total": 1}}
+
+
+def lever_job():
+    return {
+        "id": BOARD_ID,
+        "text": "Python Developer",
+        "categories": {"location": "Warsaw, Poland"},
+        "workplaceType": "remote",
+        "hostedUrl": f"https://jobs.lever.co/acme/{BOARD_ID}",
+    }
+
+
+def ashby_jobs():
+    hidden_id = "a44a3439-d33f-4ae3-ab70-b21ce826a52f"
+    job = {
+        "id": BOARD_ID,
+        "title": "Python Developer",
+        "location": "Warsaw, Poland",
+        "workplaceType": "Remote",
+        "isListed": True,
+        "jobUrl": f"https://jobs.ashbyhq.com/acme/{BOARD_ID}",
+        "publishedAt": "2025-01-15T09:00:00Z",
+    }
+    hidden = job | {
+        "id": hidden_id,
+        "isListed": False,
+        "jobUrl": f"https://jobs.ashbyhq.com/acme/{hidden_id}",
+    }
+    return {"jobs": [job, hidden]}
+
+
+@pytest.mark.parametrize(
+    "pid,name,endpoint,url,date_kind,work_format",
+    [
+        (
+            "P16",
+            "greenhouse",
+            "https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+            "https://boards.greenhouse.io/acme/jobs/42",
+            "updated",
+            None,
+        ),
+        (
+            "P17",
+            "lever",
+            "https://api.lever.co/v0/postings/acme",
+            f"https://jobs.lever.co/acme/{BOARD_ID}",
+            "published",
+            "REMOTE",
+        ),
+        (
+            "P18",
+            "ashby",
+            "https://api.ashbyhq.com/posting-api/job-board/acme",
+            f"https://jobs.ashbyhq.com/acme/{BOARD_ID}",
+            "published",
+            "REMOTE",
+        ),
+    ],
+)
+def test_career_board_cli_and_cached_search(
+    engine, access, monkeypatch, pid, name, endpoint, url, date_kind, work_format
+):
+    assert check.BY_NAME[name] == pid
+    assert configure(access, pid).name == f"{name}.json"
+    calls = []
+
+    def respond(request):
+        calls.append(request)
+        payload = {
+            "P16": greenhouse_jobs("acme"),
+            "P17": [lever_job() | {"createdAt": 1736931600000}],
+            "P18": ashby_jobs(),
+        }
+        return httpx.Response(200, json=payload[pid])
+
+    with pilot(engine, pid, respond, monkeypatch) as search:
+        spec = check.api("settings")["live"][pid]
+        assert spec["selectable_market"] and spec["market"] == "ALL"
+        assert not calls
+        result = check.check(True, pid, ["Python"])
+        assert result["ok"] and result["unique"] == 1, result
+        query = body(pid) | {"market": "ALL"}
+        cached = check.api(check.api("live/runs", query)["path"])
+        assert cached["stats"]["attempts"] == cached["stats"]["verified_now"] == 0
+        (item,) = cached["items"]
+        assert item["sources"] == [pid] and item["status"] == "LISTED"
+        assert item["url"] == url and item["company"] == "Acme Labs"
+        assert item["job_location"] == "Warsaw, Poland" and item["work_format"] == work_format
+        assert item["date_kind"] == date_kind
+        assert datetime.fromisoformat(item["date"]) == datetime(2025, 1, 15, 9, tzinfo=UTC)
+        assert item["markets"] == []
+        restricted = search()
+        assert not restricted["items"] and restricted["unknown_market_items"] == [item]
+        (request,) = calls
+        assert request.method == "GET" and str(request.url.copy_with(query=None)) == endpoint
+        params = {"mode": "json", "skip": "0", "limit": "100"} if pid == "P17" else {}
+        assert dict(request.url.params) == params
+        assert not {"cookie", "authorization"} & request.headers.keys()
+
+
+def test_greenhouse_rejects_foreign_board_without_losing_other_employers(
+    engine, access, monkeypatch
+):
+    configure(access, "P16", boards={"acme": "Acme", "beta": "Beta", "gamma": "Gamma"})
+    calls = []
+
+    def respond(request):
+        slug = request.url.path.split("/")[-2]
+        calls.append(slug)
+        return httpx.Response(200, json=greenhouse_jobs("foreign" if slug == "beta" else slug))
+
+    with pilot(engine, "P16", respond, monkeypatch):
+        query = body("P16") | {"market": "ALL"}
+        data = check.api(check.api("live/runs", query)["path"])
+        assert sorted(calls) == ["acme", "beta", "gamma"]
+        assert "BOARD_SKIPPED_2" in data["warnings"]
+        assert {item["company"]: item["url"] for item in data["items"]} == {
+            "Acme": "https://boards.greenhouse.io/acme/jobs/42",
+            "Gamma": "https://boards.greenhouse.io/gamma/jobs/42",
+        }
+        with engine.connect() as conn:
+            saved = conn.scalars(sa.select(t.observation.c.body)).all()
+            assert len(saved) == 2 and "foreign" not in str(saved)
+
+
+def test_access_revoked_between_boards_stops_poll(engine, access, monkeypatch):
+    config = configure(access, "P16", boards={"acme": "Acme", "beta": "Beta"})
+    calls = []
+
+    def respond(request):
+        slug = request.url.path.split("/")[-2]
+        calls.append(slug)
+        config.unlink(missing_ok=True)
+        return httpx.Response(200, json=greenhouse_jobs(slug))
+
+    with pilot(engine, "P16", respond, monkeypatch):
+        check.api("live/runs", body("P16") | {"market": "ALL"})
+        assert len(calls) == 1
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
+            assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+
+
+def test_mixed_career_search_rechecks_access(engine, second_engine, access):
+    configure(access, "P16")
+    config = configure(access, "P17")
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.host)
+        data = [lever_job()] if request.url.host == "api.lever.co" else greenhouse_jobs("acme")
+        return httpx.Response(200, json=data)
+
+    transport = httpx.MockTransport(respond)
+    greenhouse = live_service(engine, provider="P16", transport=transport)
+    lever = live_service(second_engine, provider="P17", transport=transport)
+    with ui({"live_p16": greenhouse, "live_p17": lever}) as client:
+        query = body("P16") | {"market": "ALL", "sources": ["P16", "P17"]}
+        path = "/api/" + client.post("/api/live/runs", json=query).json()["path"]
+        assert greenhouse.work_once() and lever.work_once()
+        result = client.get(path).json()
+        assert result["stats"]["unique"] == 2
+        updated, undated = result["items"]
+        assert updated["sources"] == ["P16"] and updated["date_kind"] == "updated"
+        assert undated["sources"] == ["P17"] and undated["date"] is None
+        config.unlink()
+        revoked = client.get(path).json()
+        assert revoked["status"] == "PARTIAL" and revoked["items"] == [updated]
+        assert "CONFIG_REQUIRED" in revoked["warnings"]
+        assert client.post("/api/live/runs", json=query).status_code == 409
+        assert not greenhouse.work_once() and not lever.work_once()
+        assert calls == ["boards-api.greenhouse.io", "api.lever.co"]
