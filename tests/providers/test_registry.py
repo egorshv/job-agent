@@ -71,7 +71,7 @@ def test_catalogue_agrees_with_inventory_and_never_activates_by_default():
     [
         ("greenhouse", {"cloudflare": "Cloudflare"}),
         ("lever", {"zoox": "Zoox"}),
-        ("ashby", {"Linear": "Linear"}),
+        ("ashby", {"linear": "Linear"}),
     ],
 )
 def test_board_templates_require_only_valid_employers(name, boards):
