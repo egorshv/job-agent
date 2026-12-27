@@ -24,6 +24,7 @@ from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
 ACCESS = Path("/run/search-access")
+MAX_LIVE_TERMS = 10
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,8 @@ LIVE = {
         "Himalayas",
         "INTERNATIONAL",
         ("Engineer",),
-        "В Himalayas отправятся до трёх поисковых фраз. Проверим до 12 карточек с первых страниц.",
+        f"В Himalayas отправятся до {MAX_LIVE_TERMS} поисковых фраз. "
+        "Проверим до 12 карточек с первых страниц.",
     ),
     "P14": Pilot(
         "remote-job",
