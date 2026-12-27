@@ -295,7 +295,10 @@ class Http:
             self.attempts.append(uuid4())
             response = self._transport.handle_request(request)
             try:
-                self.authorize()
+                # Board failures carry a denial or backoff in the status and headers.
+                # Preserve these across session expiry without consuming the body.
+                if self.route.provider_id not in _BOARD_PATHS or response.status_code == 200:
+                    self.authorize()
                 result = self._read(response, accepted, stop)
                 self.authorize()
                 return result

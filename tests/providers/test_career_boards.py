@@ -269,6 +269,37 @@ def test_profile_change_during_failed_get_preserves_denial_or_backoff(status, de
         assert len(http.attempts) == 1
 
 
+@pytest.mark.parametrize(
+    "provider,status,delay,code",
+    [
+        ("P16", 403, None, "ACCESS_DENIED"),
+        ("P17", 401, None, "ACCESS_DENIED"),
+        ("P18", 429, 108000, "RATE_LIMITED"),
+        ("P16", 503, 108000, "UNAVAILABLE"),
+        ("P17", 200, None, "POLICY_BLOCKED"),
+    ],
+)
+def test_session_expiry_preserves_board_errors_without_reading_body(provider, status, delay, code):
+    class Unreadable(httpx.SyncByteStream):
+        def __iter__(self):
+            pytest.fail("Expired session must never read the response body")
+
+    def respond(_):
+        http.clock = lambda: deadline + timedelta(seconds=1)
+        headers = {"Content-Type": "application/json"}
+        if delay is not None:
+            headers["Retry-After"] = str(delay)
+        return httpx.Response(status, headers=headers, stream=Unreadable())
+
+    with client(provider, respond) as http:
+        deadline = http.authorize()
+        http.clock = lambda: deadline - timedelta(seconds=1)
+        with pytest.raises(Fault, match=code) as error:
+            read_boards(http, MULTI, check_access=lambda: None)
+        assert error.value.retry_after == delay
+        assert len(http.attempts) == 1
+
+
 def test_quota_and_config_change_stop_after_first_request():
     def respond(_):
         return httpx.Response(200, json=[LEVER] * 100)
