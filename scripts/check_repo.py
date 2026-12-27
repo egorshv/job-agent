@@ -21,7 +21,8 @@ GUIDES = {
     Path("docs/job-search-engine/agents/reviewer.md"),
     Path("docs/job-search-engine/adr/0019-orchestration.md"),
 }
-REQUIRED = GUIDES | {ROOT_GUIDE, Path(".search-access/.gitignore"), Path(".env.example")}
+PUBLIC_ACCESS_FILES = {Path(".search-access/.gitignore"), Path(".env.example")}
+REQUIRED = GUIDES | {ROOT_GUIDE} | PUBLIC_ACCESS_FILES
 CODEX_CONFIG = Path(".codex/config.toml")
 AGENT_DIR = Path(".codex/agents")
 AGENTS = {AGENT_DIR / f"{name}.toml" for name in ("core", "db", "int", "qa", "reviewer")}
@@ -45,7 +46,7 @@ SERVICE_SECRETS = {
 
 
 def private_path(path: Path) -> bool:
-    if path.as_posix() in {".search-access/.gitignore", ".env.example"}:
+    if path in PUBLIC_ACCESS_FILES:
         return False
     return (
         ".search-access" in path.parts
@@ -188,6 +189,10 @@ def check():
     for path in sorted(REQUIRED):
         if not index.get(path) or not regular_file(path) or not path.stat().st_size:
             yield f"Required nonempty regular file missing from checkout or Git index: {path}"
+        elif path in PUBLIC_ACCESS_FILES:
+            size = subprocess.check_output(["git", "cat-file", "-s", index[path]])
+            if int(size) == 0:
+                yield f"Git index: {path}: empty required file"
 
     yield from check_configs(index)
     docs = {
