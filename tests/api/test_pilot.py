@@ -37,7 +37,7 @@ def card(at):
     }
 
 
-def permits(at):
+def permits(at, fields=BASE_FIELDS | OPTIONAL):
     return Permits(
         operator="example",
         territory="test",
@@ -56,7 +56,7 @@ def permits(at):
                 route=ROUTE,
                 start=at,
                 end=at + timedelta(days=1),
-                fields=BASE_FIELDS | OPTIONAL,
+                fields=fields,
             )
             for op in ("fetch", "store", "process", "search")
         ),
@@ -112,3 +112,32 @@ def test_authorized_api_ingests_status_and_caches(engine):
         obs = conn.scalar(sa.select(t.observation.c.body))
         assert obs["application_url"] == LINK + "?utm_source=api"
         assert conn.scalar(sa.select(sa.func.count()).select_from(t.ingest_run)) == 1
+
+
+@pytest.mark.postgres
+def test_location_filter_survives_snapshot_replay_without_country_names(engine):
+    at = datetime.now(UTC)
+    scope = permits(at, (BASE_FIELDS | OPTIONAL) - {"location_requirements"})
+    restricted = card(at) | {"locationRestrictions": ["India"]}
+    replies = iter([{"jobs": [restricted]}, {"jobs": []}, {"job": restricted}])
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=next(replies)))
+    service = Service(
+        engine,
+        credentials=Credentials({}),
+        registry=Registry.authorized(ROUTE),
+        policy=scope.policy(),
+        clock=lambda: at,
+        ingestion=LiveSearch(engine, scope, lambda: at, transport=transport),
+    )
+    snapshot_id = None
+    for _ in range(2):
+        run = service.submit("local", Q, snapshot_id=snapshot_id)
+        assert service.work_once()
+        result = service.get("local", run.search_run_id)
+        assert result.report["reasons"]["LOCATION_RESTRICTED"] == 1
+        assert result.report["unique"] == 0
+        snapshot_id = result.snapshot_id
+    with engine.connect() as conn:
+        body = conn.scalar(sa.select(t.observation.c.body))
+        assert body["eligible_scope"] == "LIST"
+        assert body["location_requirements"] is None

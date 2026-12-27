@@ -104,7 +104,10 @@ details[open]>summary>svg:last-child{transform:rotate(180deg)}
 .resultbar{margin:23px 0 14px}
 .resultbar h2{font-size:21px}
 .resultbar h2 span{font-size:13px;color:#5b6179;background:#e8eaf2;border-radius:8px;font-weight:550;padding:2px 8px}
-.resultbar p{margin-top:4px;color:var(--dim);font-size:13px}
+.resultbar p,#locationRestricted>p{margin-top:4px;color:var(--dim);font-size:13px}
+#locationRestricted>summary{border-top:1px solid var(--line);padding-top:17px;justify-content:space-between;margin-bottom:6px}
+#locationRestricted>summary:hover{color:var(--accent)}
+#locationRestricted>p{margin-bottom:14px}
 .secondary{font-size:13px;font-weight:530;color:#424862;background:#fff;border:1px solid #dcdfea;padding:9px 14px;line-height:1;border-radius:10px}
 .secondary svg{width:16px;height:16px}
 .secondary:hover{border-color:#b0a3ea}

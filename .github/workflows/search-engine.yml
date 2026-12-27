@@ -1,9 +1,9 @@
 name: Search Engine
 on:
   push:
-    branches: [feature/search-engine, 'se/**']
+    branches: [main, 'se/**']
   pull_request:
-    branches: [feature/search-engine]
+    branches: [main]
 permissions:
   contents: read
 jobs:
@@ -24,6 +24,5 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: '0.13.9'
-      - run: uv sync --locked
-      - run: uv run --offline --frozen pytest -q
-      - run: uv run --offline --frozen ruff check src tests
+      - name: Check repository, lint and test with PostgreSQL
+        run: ./scripts/check

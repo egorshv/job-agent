@@ -5,6 +5,7 @@ const presets = {B:'Backend · Международный', A:'Python · Рос�
   D:'Tech Lead · Россия', E:'Дизайн · Россия', F:'Distributed Systems · Международный'};
 const reasons = {MATCH:'Совпали', EXCLUDED:'Сработали исключения', NO_INCLUDE:'Нет ключевых фраз',
   OTHER_MARKET:'Другой рынок', MARKET_UNKNOWN:'Рынок неизвестен', STALE:'Устарели',
+  LOCATION_RESTRICTED:'Отсеяно по локации',
   DATE_UNKNOWN:'Нет даты вакансии', OUTSIDE_PERIOD:'Вне периода',
   FRESHNESS_UNKNOWN:'Актуальность не подтверждена', CLOSED:'Закрыты'};
 const errors = {
@@ -190,6 +191,7 @@ function message(title, body, symbol='help') {
   $('output').hidden = true;
   $('cards').replaceChildren();
   $('unknownCards').replaceChildren();
+  $('restrictedCards').replaceChildren();
   $('feedback').hidden = false;
   $('feedback').classList.toggle('loading',symbol==='refresh');
   const tile = el('div','tile');
@@ -253,6 +255,12 @@ function link(title,url) {
 }
 const markets = {ALL:'Все',RU:'Россия',INTERNATIONAL:'Международный'};
 const dates = {published:'Опубликовано',updated:'Обновлено',received:'Письмо получено'};
+function locationLabel(locations) {
+  if (!locations) return 'Локация не указана';
+  if (!locations.length) return 'Любая страна';
+  const more = locations.length > 2 ? ' +'+(locations.length-2) : '';
+  return 'Только '+locations.slice(0,2).join(', ')+more;
+}
 function job(item) {
   const container = el('details','panel');
   const summary = el('summary','job');
@@ -261,8 +269,10 @@ function job(item) {
   const telegram = live && item.sources[0] === 'TG';
   const channel = telegram ? '@'+item.attribution.split('/').pop() : '';
   meta.append(el('span',null,item.company || 'Компания не указана'));
-  const labels = item.markets.map(m=>live && item.sources[0]==='P12' ? 'Worldwide' : markets[m]);
-  meta.append(el('span',null,labels.join(' / ') || 'Рынок не указан'));
+  const himalayas = live && item.sources[0] === 'P12';
+  const locations = item.location_requirements;
+  const label = himalayas ? locationLabel(locations) : item.markets.map(m=>markets[m]).join(' / ') || 'Рынок не указан';
+  meta.append(el('span',null,label));
   if (item.date) {
     const stamp = new Date(item.date).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
     meta.append(el('span',null,dates[item.date_kind]+' '+stamp));
@@ -285,6 +295,8 @@ function job(item) {
   if (item.conflict) extra.append(pair('Варианты названия',item.titles.join(' / ')));
   container.append(summary,extra);
   if (live) {
+    if (himalayas) extra.append(pair('Требования к локации',
+      locations ? locations.join(', ') || 'Кандидаты из любой страны' : 'Не указаны'));
     const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
@@ -326,7 +338,8 @@ function render(result, path, token) {
     return;
   }
   const unknown = result.unknown_market_items || [];
-  const visible = [...result.items, ...unknown];
+  const restricted = result.location_restricted_items || [];
+  const visible = [...result.items, ...unknown, ...restricted];
   $('feedback').hidden = true;
   $('output').hidden = false;
   $('count').textContent = s.snapshot;
@@ -363,12 +376,19 @@ function render(result, path, token) {
   $('notice').hidden = !notices.length;
   $('notice').replaceChildren(...notices.map(n=>el('p',null,n)));
   $('cards').replaceChildren(...result.items.map(job));
-  if (!s.unique) $('cards').append(el('div','panel empty',unknown.length
-    ? 'Для выбранного рынка совпадений нет.'
-    : 'Совпадений нет. Попробуйте сократить фразу или убрать часть исключений.'));
+  if (!s.unique) {
+    const hint = restricted.length ? 'Подходящие по названию вакансии с ограничениями по локации показаны ниже.'
+      : unknown.length ? 'Для выбранного рынка совпадений нет.'
+      : 'Совпадений нет. Попробуйте сократить фразу или убрать часть исключений.';
+    $('cards').append(el('div','panel empty',hint));
+  }
   $('unknownMarket').hidden = !unknown.length;
   $('unknownTotal').textContent = unknown.length;
   $('unknownCards').replaceChildren(...unknown.map(job));
+  $('locationRestricted').hidden = !restricted.length;
+  $('locationRestricted').open = false;
+  $('restrictedTotal').textContent = restricted.length;
+  $('restrictedCards').replaceChildren(...restricted.map(job));
   $('save').hidden = live && result.source !== 'P12';
   $('save').onclick = null;
   if ($('save').hidden) return;

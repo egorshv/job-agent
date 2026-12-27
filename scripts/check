@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+if [ -z "${SEARCH_TEST_DATABASE_URL:-}" ]; then
+    if [ "${CI:-}" = true ]; then
+        echo "CI requires SEARCH_TEST_DATABASE_URL for PostgreSQL tests." >&2
+        exit 1
+    fi
+    echo "SEARCH_TEST_DATABASE_URL is unset. PostgreSQL tests will be skipped." >&2
+fi
+
+uv sync --locked
+uv run --offline --frozen python scripts/check_repo.py
+uv run --offline --frozen ruff check src tests ops migrations scripts
+uv run --offline --frozen pytest -q -rs

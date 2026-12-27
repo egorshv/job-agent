@@ -20,6 +20,7 @@ from search_engine.domain.freshness import DAILY_DIGEST, WEEKLY_DIGEST
 from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
+from search_engine.providers.himalayas import FIELDS as HIMALAYAS_FIELDS
 from search_engine.providers.local_jobs import read_feed, read_mail
 from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
 from search_engine.providers.remocate import read_catalog
@@ -127,7 +128,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
     route = Route(
         provider_id=provider,
         channel=channel,
-        policy_revision=access.revision() if access else "local-public-v1",
+        policy_revision=access.revision() if access else "local-public-v2",
     )
     end = at + timedelta(days=1)
     if provider == "TG":
@@ -137,11 +138,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
     else:
         basis = access.basis
         end = min(end, access.approved_until)
-    fields = (
-        REMOCATE_FIELDS
-        if provider == "P13"
-        else {"source_url", "company_name", "application_url", "attribution_url"}
-    )
+    if provider == "P12":
+        fields = HIMALAYAS_FIELDS
+    elif provider == "P13":
+        fields = REMOCATE_FIELDS
+    else:
+        fields = {"source_url", "company_name", "application_url", "attribution_url"}
     grants = tuple(
         Grant(
             owner="live",
