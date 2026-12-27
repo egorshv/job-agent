@@ -226,3 +226,5 @@ __marimo__/
 .env.*
 !.env.example
 *.dump
+gmail.token
+client_secret*.json
