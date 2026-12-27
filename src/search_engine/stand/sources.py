@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from search_engine.bootstrap import now
-from search_engine.ports import Market
+from search_engine.ports import MarketFilter
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
@@ -30,7 +30,7 @@ ACCESS = Path("/run/search-access")
 class Pilot:
     key: str
     name: str
-    market: Market
+    market: MarketFilter
     terms: tuple[str, ...]
     info: str
     selectable_market: bool = False
@@ -93,6 +93,27 @@ class ApprovedAccess(SourceSettings):
         if self.basis.strip() == "synthetic-v1":
             raise ValueError("Real authorization required")
         return self
+
+
+class CareerAccess(ApprovedAccess):
+    # Board identifiers are path segments, never URLs. Keep the original case for Ashby.
+    boards: dict[str, str] = Field(min_length=1, max_length=8, repr=False)
+
+    @field_validator("boards")
+    @classmethod
+    def validate_boards(cls, boards):
+        if len({slug.lower() for slug in boards}) != len(boards):
+            raise ValueError("Duplicate board")
+        for slug, company in boards.items():
+            if (
+                not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}", slug)
+                or not company.strip()
+                or not company.isprintable()
+                or len(company) > 150
+                or "://" in company
+            ):
+                raise ValueError("Invalid board or employer")
+        return boards
 
 
 class TelegramAccess(SourceSettings):

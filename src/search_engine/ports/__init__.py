@@ -11,8 +11,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 type Market = Literal["RU", "INTERNATIONAL"]
 type MarketFilter = Market | Literal["ALL"]
 type PublicationHours = Literal[24, 48, 168]
-# TG is a local collection only. The v1 delivery schema still accepts P01–P15.
-type Provider = Annotated[str, Field(pattern=r"^(P(0[1-9]|1[0-5])|TG)$")]
+# TG and the career boards P16–P18 are local only. Delivery v1 still accepts P01–P15.
+type Provider = Annotated[str, Field(pattern=r"^(P(0[1-9]|1[0-8])|TG)$")]
 type Channel = Literal["REST", "WEBHOOK", "EMAIL", "XML", "RSS", "HTML", "BROWSER"]
 type Operation = Literal["fetch", "process", "store", "search", "deliver"]
 type Mode = Literal["auto", "local", "fresh"]
