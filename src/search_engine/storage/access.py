@@ -29,11 +29,13 @@ def grant_service_access(conn: Connection, api_role: str, worker_role: str) -> N
     conn.exec_driver_sql(f"REVOKE ALL ON {tables} FROM PUBLIC, {api}, {worker}")
     conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {tables} TO {worker}")
     conn.exec_driver_sql(
-        f"REVOKE INSERT, UPDATE, DELETE ON provider_route, policy_revision FROM {worker}"
+        f"REVOKE INSERT, UPDATE, DELETE ON app_user, provider_route, policy_revision FROM {worker}"
     )
     conn.exec_driver_sql(
-        f"GRANT SELECT ON search_run, run_provider, run_ingest, search_result, match_evidence,"
-        f" snapshot, snapshot_member, observation, provider_route, policy_revision, revocation,"
+        f"GRANT SELECT ON app_user, search_run, run_provider, run_ingest, search_result,"
+        f" match_evidence, snapshot, snapshot_member, observation, provider_route,"
+        f" policy_revision, revocation,"
         f" checkpoint, job_link, task TO {api}"
     )
     conn.exec_driver_sql(f"GRANT INSERT ON search_run, task, policy_audit TO {api}")
+    conn.exec_driver_sql(f"GRANT INSERT (owner, created_at) ON app_user TO {api}")
