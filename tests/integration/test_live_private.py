@@ -24,7 +24,7 @@ def now():
 
 def configure(tmp_path, pid, **changes):
     data = {}
-    if pid != "TG":
+    if pid in ("P14", "P03", "P13"):
         data.update(
             basis="operator-authorized-test",
             approved_until=(now() + timedelta(hours=5)).isoformat(),
@@ -140,7 +140,7 @@ def test_requires_local_opt_in(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "P16", "P17", "P18"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13"])
 def test_private_sources_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
@@ -148,6 +148,15 @@ def test_private_sources_require_current_approval(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
         configure(access, pid, approved_until=now().isoformat())
         assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
+
+
+@pytest.mark.parametrize("pid", ["P16", "P17", "P18"])
+def test_career_board_rejects_legacy_approval_fields(access, pid):
+    configure(access, pid, basis="legacy", approved_until="2020-01-01T00:00:00Z")
+    with ui({}) as client:
+        assert client.get("/api/settings").json()["live"][pid]["issue"] == "CONFIG_INVALID"
+        blocked = client.post("/api/live/runs", json=body(pid))
+        assert blocked.status_code == 409 and blocked.json()["code"] == "CONFIG_INVALID"
 
 
 def feed(rows, stamp=None, etag='"v1"'):
@@ -1094,6 +1103,10 @@ def test_mixed_career_search_rechecks_access(engine, second_engine, access):
         updated, undated = result["items"]
         assert updated["sources"] == ["P16"] and updated["date_kind"] == "updated"
         assert undated["sources"] == ["P17"] and undated["date"] is None
+        configure(access, "P17", boards={"beta": "Beta"})
+        changed = client.get(path).json()
+        assert changed["items"] == [updated] and "RESTART_REQUIRED" in changed["warnings"]
+        assert client.post("/api/live/runs", json=query).json()["code"] == "RESTART_REQUIRED"
         config.unlink()
         revoked = client.get(path).json()
         assert revoked["status"] == "PARTIAL" and revoked["items"] == [updated]
@@ -1104,13 +1117,12 @@ def test_mixed_career_search_rechecks_access(engine, second_engine, access):
 
 
 BOARD_START = datetime(2025, 1, 15, 12, tzinfo=UTC)
-BOARD_APPROVAL = BOARD_START + timedelta(hours=11)
 
 
 @contextmanager
-def board_polls(engine, access, monkeypatch, pid, respond):
-    """Advance the service, transport and approval clocks together across real worker runs."""
-    at = BOARD_START
+def board_polls(engine, access, monkeypatch, pid, respond, *, start_hour=0):
+    """Keep the service, transport and session on one timeline across app restarts."""
+    at = BOARD_START + timedelta(hours=start_hour)
     calls = []
 
     def clock():
@@ -1122,7 +1134,7 @@ def board_polls(engine, access, monkeypatch, pid, respond):
 
     monkeypatch.setattr(sources, "now", clock)
     monkeypatch.setattr("search_engine.stand.runtime.now", clock)
-    configure(access, pid, approved_until=BOARD_APPROVAL.isoformat())
+    configure(access, pid)
     service = live_service(engine, provider=pid, transport=httpx.MockTransport(fetch))
     service.clock = clock
     with ui({sources.service_key(pid): service}) as client:
@@ -1167,7 +1179,7 @@ def test_unchanged_board_job_survives_purge_after_refresh(engine, access, monkey
     def respond(request):
         return httpx.Response(200, json=payload)
 
-    with board_polls(engine, access, monkeypatch, pid, respond) as (_, search, calls):
+    with board_polls(engine, access, monkeypatch, pid, respond) as (client, search, calls):
         (first,) = search(0).json()["items"]
         initial_lifetime = timedelta(hours=4 if pid == "P18" else 8)
         assert datetime.fromisoformat(first["valid_until"]) == BOARD_START + initial_lifetime
@@ -1180,14 +1192,23 @@ def test_unchanged_board_job_survives_purge_after_refresh(engine, access, monkey
         assert len(cached.get("items", [])) == 1, cached
         (item,) = cached["items"]
         assert item["url"] == first["url"] and item["job_id"] == first["job_id"]
-        assert datetime.fromisoformat(item["checked_at"]) == BOARD_START + timedelta(hours=5)
-        deadline = BOARD_START + timedelta(hours=9) if pid == "P18" else BOARD_APPROVAL
-        assert datetime.fromisoformat(item["valid_until"]) == deadline
+        refreshed = BOARD_START + timedelta(hours=5)
+        assert datetime.fromisoformat(item["checked_at"]) == refreshed
+        assert datetime.fromisoformat(item["valid_until"]) == refreshed + initial_lifetime
+
+        last = search(23)
+        (item,) = last.json()["items"]
+        assert datetime.fromisoformat(item["valid_until"]) == BOARD_START + timedelta(hours=24)
+        expired = search(24)
+        assert expired.status_code == 409 and expired.json()["code"] == "RESTART_REQUIRED"
+        assert client.get(last.request.url).status_code == 409
+        assert calls == [BOARD_START, refreshed, BOARD_START + timedelta(hours=23)]
 
 
 @pytest.mark.parametrize("status", [401, 403, 429])
 def test_career_board_denial_blocks_next_scheduled_poll(engine, access, monkeypatch, status):
-    headers = {"Retry-After": "21600"} if status == 429 else {}
+    # The provider's 30-hour delay must survive the end of the 24-hour session.
+    headers = {"Retry-After": "108000"} if status == 429 else {}
     responses = iter(
         [httpx.Response(status, headers=headers), httpx.Response(200, json=greenhouse_jobs("acme"))]
     )
@@ -1202,6 +1223,13 @@ def test_career_board_denial_blocks_next_scheduled_poll(engine, access, monkeypa
         blocked = search(5)
         assert calls == [BOARD_START]
         assert blocked.status_code in (200, 409) and not blocked.json().get("items")
+
+    with board_polls(engine, access, monkeypatch, "P16", respond, start_hour=25) as session:
+        client, search, calls = session
+        assert client.get("/api/settings").json()["live"]["P16"]["issue"] is None
+        blocked = search(25)
+        assert not calls
+        assert blocked.status_code in (200, 409) and not blocked.json().get("items")
         if status == 429:
-            assert len(search(6).json()["items"]) == 1
-            assert calls == [BOARD_START, BOARD_START + timedelta(hours=6)]
+            assert len(search(30).json()["items"]) == 1
+            assert calls == [BOARD_START + timedelta(hours=30)]
