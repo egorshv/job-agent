@@ -1233,3 +1233,55 @@ def test_career_board_denial_blocks_next_scheduled_poll(engine, access, monkeypa
         if status == 429:
             assert len(search(30).json()["items"]) == 1
             assert calls == [BOARD_START + timedelta(hours=30)]
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_board_denial_survives_profile_removal_during_request(engine, access, monkeypatch, status):
+    def deny(request):
+        (access / "greenhouse.json").unlink()
+        return httpx.Response(status, headers={"Retry-After": "108000"})
+
+    def allow(request):
+        return httpx.Response(200, json=greenhouse_jobs("acme"))
+
+    with board_polls(engine, access, monkeypatch, "P16", deny) as (_, search, calls):
+        assert search(0).json()["code"] == "CONFIG_REQUIRED"
+        assert calls == [BOARD_START]
+
+    # Restoring the same profile after the four-hour interval must keep the provider's refusal.
+    with board_polls(engine, access, monkeypatch, "P16", allow, start_hour=5) as session:
+        client, search, calls = session
+        assert client.get("/api/settings").json()["live"]["P16"]["issue"] is None
+        blocked = search(5)
+        assert not calls
+        assert blocked.status_code in (200, 409) and not blocked.json().get("items")
+
+    with board_polls(engine, access, monkeypatch, "P16", allow, start_hour=30) as session:
+        _, search, calls = session
+        result = search(30)
+        if status == 429:
+            assert len(result.json()["items"]) == 1
+            assert calls == [BOARD_START + timedelta(hours=30)]
+        else:
+            assert not calls
+            assert result.status_code in (200, 409) and not result.json().get("items")
+
+
+def test_queued_board_search_cannot_use_next_session(engine, access, monkeypatch):
+    def respond(request):
+        return httpx.Response(200, json=greenhouse_jobs("acme"))
+
+    with board_polls(engine, access, monkeypatch, "P16", respond) as (client, _, calls):
+        queued = client.post("/api/live/runs", json=body("P16") | {"market": "ALL"})
+        assert queued.status_code == 202 and not calls
+        path = "/api/" + queued.json()["path"]
+
+    with board_polls(engine, access, monkeypatch, "P16", respond, start_hour=25) as session:
+        client, search, calls = session
+        assert client.app.state.services["live_p16"].work_once()
+        assert not calls
+        old = client.get(path).json()
+        assert old["status"] == "FAILED" and old["warnings"] == ["POLICY_CHANGED"]
+        assert "stats" not in old and "items" not in old
+        assert len(search(25).json()["items"]) == 1
+        assert calls == [BOARD_START + timedelta(hours=25)]
