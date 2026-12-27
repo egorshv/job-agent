@@ -2,8 +2,10 @@
 
 import json
 import re
+from collections import deque
 from datetime import datetime
 from html.parser import HTMLParser
+from time import monotonic, sleep
 
 from search_engine.domain.freshness import DAILY_DIGEST
 from search_engine.domain.market import ISO2, GeoEvidence, classify
@@ -12,6 +14,7 @@ from search_engine.ports import Observation
 from search_engine.providers.batch import Batch
 from search_engine.transport.http import Fault
 
+TELEGRAM_PER_MINUTE = 30
 _NAME = r"[a-z][a-z0-9_]{4,31}"
 _ID = r"[1-9][0-9]{0,18}"
 _FIELDS = frozenset({"source_url", "application_url", "company_name", "attribution_url"})
@@ -239,15 +242,12 @@ def _job(text):
     return title, company, lines
 
 
-def _channel(http, access, channel, previous, end, check_access):
+def _channel(http, access, channel, previous, end, fetch):
     posts = {}
     before = None
     truncated = False
     for page in range(access.max_pages):
-        if check_access:
-            check_access()
-        params = {"before": before} if before else None
-        reply = http.get(f"https://t.me/s/{channel}", params=params)
+        reply = fetch(channel, before)
         preview = _Preview(channel)
         current = preview.parse(reply.content)
         if before and max(current) >= before:
@@ -301,13 +301,30 @@ def _channel(http, access, channel, previous, end, check_access):
 def read_telegram(http, cursor, access, *, check_access=None):
     end = http.authorize(_FIELDS)
     checkpoint = json.loads(cursor) if cursor else {}
+    completed = deque(maxlen=TELEGRAM_PER_MINUTE)
+
+    def fetch(channel, before):
+        # Pace this poll before the shared database budget rejects the next page.
+        # Count failed requests too. The transport still enforces both quotas.
+        if len(completed) == TELEGRAM_PER_MINUTE:
+            wait = completed[0] + 60 - monotonic()
+            if wait > 0:
+                sleep(wait)
+        if check_access:
+            check_access()
+        params = {"before": before} if before else None
+        try:
+            return http.get(f"https://t.me/s/{channel}", params=params)
+        finally:
+            completed.append(monotonic())
+
     rows, warnings = [], set()
     pages = 0
     truncated = False
     for index, channel in enumerate(access.channels, start=1):
         try:
             jobs, newest, count, limited = _channel(
-                http, access, channel, checkpoint.get(channel, 0), end, check_access
+                http, access, channel, checkpoint.get(channel, 0), end, fetch
             )
         except Fault as exc:
             if exc.code in {

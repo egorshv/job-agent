@@ -16,9 +16,7 @@ from search_engine.transport.http import Fault, Http
 
 NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
 ROUTE = Route(provider_id="TG", channel="HTML", policy_revision="test")
-ACCESS = TelegramAccess(
-    channels=("job_python",), basis="offline test", approved_until=NOW + timedelta(hours=4)
-)
+ACCESS = TelegramAccess(channels=("job_python",))
 
 
 def client(responder):
@@ -50,13 +48,9 @@ def parse(html, access=ACCESS):
         return read_telegram(http, None, access)
 
 
-def test_six_channels_require_operator_settings_and_never_become_v1_sources():
+def test_six_channel_template_works_as_is_and_never_enables_v1_sources():
     root = Path(__file__).resolve().parents[2]
-    settings = json.loads((root / "ops/examples/telegram.json").read_text())
-    with pytest.raises(ValueError):
-        TelegramAccess.model_validate_json(json.dumps(settings))
-    settings.update(basis="offline test", approved_until=ACCESS.approved_until.isoformat())
-    access = TelegramAccess.model_validate_json(json.dumps(settings))
+    access = TelegramAccess.model_validate_json((root / "ops/examples/telegram.json").read_bytes())
     assert access.channels == (
         "geekjobs",
         "python_vakansii_jobs",
@@ -65,6 +59,7 @@ def test_six_channels_require_operator_settings_and_never_become_v1_sources():
         "jobs_for_it",
         "pydevjob",
     )
+    assert access.interval_minutes == 30 and access.max_pages == 1
     assert not any(m["provider_id"] == "TG" for m in Registry().describe())
     with pytest.raises(ValueError):
         Registry.authorized(ROUTE)
@@ -104,6 +99,44 @@ def test_rejects_untrusted_channel_config(value):
         TelegramAccess.model_validate_json(
             json.dumps(json.loads(ACCESS.model_dump_json()) | {"channels": value})
         )
+
+
+def test_large_channel_list_waits_for_the_rolling_minute(monkeypatch):
+    channels = tuple(f"channel{i}" for i in range(33))
+    access = TelegramAccess(channels=channels)
+    calls = []
+    elapsed = 0.0
+
+    def advance(seconds):
+        nonlocal elapsed
+        assert seconds >= 0
+        elapsed += seconds
+
+    def respond(request):
+        channel = request.url.path.split("/")[-1]
+        calls.append((channel, elapsed))
+        advance(0.1)
+        return httpx.Response(200, html=post(1, "Python Developer").replace("Job_Python", channel))
+
+    monkeypatch.setattr("search_engine.providers.telegram.monotonic", lambda: elapsed)
+    monkeypatch.setattr("search_engine.providers.telegram.sleep", advance)
+    with client(respond) as http:
+        batch = read_telegram(http, None, access)
+    assert tuple(name for name, _ in calls) == channels
+    assert batch.pages == len(batch.observations) == 33
+    assert calls[29][1] < 60
+    assert all(calls[i][1] - calls[i - 30][1] >= 60 for i in range(30, 33))
+    assert elapsed < 75
+
+
+def test_telegram_limits_total_pages_per_poll():
+    channels = tuple(f"channel{i}" for i in range(61))
+    assert TelegramAccess(channels=channels[:60])
+    assert TelegramAccess(channels=channels[:20], max_pages=3)
+    with pytest.raises(ValueError):
+        TelegramAccess(channels=channels)
+    with pytest.raises(ValueError):
+        TelegramAccess(channels=channels[:21], max_pages=3)
 
 
 def test_transport_restricts_requests_and_result_links():

@@ -1,7 +1,7 @@
 """Local operator UI. This app is intentionally separate from the v1 recipient API."""
 
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from search_engine.bootstrap import Problem
 from search_engine.domain.freshness import observation_status
+from search_engine.domain.title import match_title
 from search_engine.ports import InvalidQuery, SnapshotGone
 from search_engine.providers.local_jobs import valid_listing
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
@@ -66,35 +67,27 @@ def view(service, mode, run_id, source="P12"):
     )
     if run.status not in ("COMPLETED", "PARTIAL"):
         return data
-    if mode == "live":
-        # Other searches can leave unrelated rows in the shared live corpus.
-        # Their presence alone must not turn a failed refresh into zero matches.
-        failed = any(i["status"] == "FAILED" for i in report["ingests"])
-        if failed and not report["unique"]:
-            return {**data, "status": "FAILED"}
-        if report["received"] and report["received"] == report["invalid"]:
-            return {**data, "status": "FAILED", "warnings": ["SCHEMA_ERROR", *run.warnings]}
+    if mode == "live" and report["received"] and report["received"] == report["invalid"]:
+        return {**data, "status": "FAILED", "warnings": ["SCHEMA_ERROR", *run.warnings]}
     at = service.clock()
     snapshot = service.store.read(mode, run.snapshot_id, at, service.policy)
     unavailable = service.store.unavailable(mode, run.snapshot_id, at)
     rows = {r.observation_id: r for r in snapshot.observations}
     result = service.search.evaluate(run.normalized, snapshot)
     matches = {e.observation_id: e.matched_keywords for e in result.evidence}
-    items = []
-    for group in result.results:
-        refs = [rows[ref] for ref in group.references]
+
+    def card(row, refs, matched, conflict=False):
         if any(
             r.observation_id in unavailable or observation_status(r, at) != "FRESH" for r in refs
         ):
             raise SnapshotGone
-        row = rows[group.representative]
         item = {
-            "job_id": str(group.job_id),
+            "job_id": str(row.job_id),
             "title": row.job_title,
             "company": row.company_name,
             "sources": sorted({r.route.provider_id for r in refs}),
-            "matched": matches[group.representative],
-            "conflict": group.title_conflict,
+            "matched": matched,
+            "conflict": conflict,
             "titles": [r.job_title for r in refs],
         }
         if mode == "live":
@@ -110,11 +103,41 @@ def view(service, mode, run_id, source="P12"):
                 status="LISTED" if source != "P12" else row.job_status,
                 attribution=row.attribution_url,
                 checked_at=row.published_at if source == "TG" else row.collected_at,
-                valid_until=row.valid_until,
+                valid_until=row.valid_until.astimezone(UTC),
             )
-        items.append(item)
+        return item
+
+    items = [
+        card(
+            rows[group.representative],
+            [rows[ref] for ref in group.references],
+            matches[group.representative],
+            group.title_conflict,
+        )
+        for group in result.results
+    ]
     if len(items) != report["unique"]:
         raise SnapshotGone
+    if mode == "live" and source == "TG":
+        # The market gate runs before title filtering. Only show matching posts
+        # separately, without assigning a country or changing the search report.
+        unknown = []
+        for evidence in result.evidence:
+            if evidence.reason != "MARKET_UNKNOWN":
+                continue
+            row = rows[evidence.observation_id]
+            title = match_title(run.normalized, row.job_title)
+            if title.reason == "MATCH":
+                unknown.append(card(row, [row], title.included))
+        data["unknown_market_items"] = sorted(unknown, key=lambda i: i["checked_at"], reverse=True)
+    # Unrelated cached rows must not mask a failed refresh.
+    if (
+        mode == "live"
+        and not items
+        and not data.get("unknown_market_items")
+        and any(i["status"] == "FAILED" for i in report["ingests"])
+    ):
+        return {**data, "status": "FAILED"}
     if mode == "live" and source != "P12":
         # The evidence time is the source timestamp, potentially hours before
         # the request. Only count matching versions actually written by this run.

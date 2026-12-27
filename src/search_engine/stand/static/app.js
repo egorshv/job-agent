@@ -19,7 +19,7 @@ const errors = {
   REFRESH_UNCONFIRMED:'Повторное обращение к источнику пока отложено. Повторите после интервала обновления.',
   SNAPSHOT_GONE:'Срок проверки результатов истёк. Запустите поиск снова.',
   CONFIG_REQUIRED:'Создайте локальный файл настроек источника и перезапустите приложение.',
-  CONFIG_INVALID:'Проверьте поля файла, права доступа к нему и срок разрешения.',
+  CONFIG_INVALID:'Проверьте поля файла настроек и права на его чтение.',
   RESTART_REQUIRED:'Настройки изменились. Выполните docker compose restart app и обновите страницу.',
   ACCESS_EXPIRED:'Срок разрешения истёк. Проверьте условия источника.',
   GMAIL_TOKEN_REQUIRED:'Требуется действующий токен Gmail с правом gmail.readonly в файле gmail.token.',
@@ -143,6 +143,7 @@ function configure(key) {
 function message(title, body, symbol='help') {
   $('output').hidden = true;
   $('cards').replaceChildren();
+  $('unknownCards').replaceChildren();
   $('feedback').hidden = false;
   $('feedback').classList.toggle('loading',symbol==='refresh');
   const tile = el('div','tile');
@@ -223,7 +224,8 @@ function job(item,market) {
   const meta = el('div','meta');
   const telegram = live && item.sources[0] === 'TG';
   const channel = telegram ? '@'+item.attribution.split('/').pop() : '';
-  meta.append(el('span',null,item.company || 'Компания не указана'),el('span',null,market==='RU'?'Россия':live && !telegram?'Worldwide':'Международный'));
+  meta.append(el('span',null,item.company || 'Компания не указана'));
+  if (market) meta.append(el('span',null,market==='RU'?'Россия':live && !telegram?'Worldwide':'Международный'));
   const tags = el('div','tags');
   for (const term of item.matched) {
     const tag = el('span','tag');
@@ -259,6 +261,8 @@ function render(result, path, token) {
     message('Поиск не завершён', (errors[reason] || 'Источник не ответил. Попробуйте позже.')+' ('+reason+')');
     return;
   }
+  const unknown = result.unknown_market_items || [];
+  const visible = [...result.items, ...unknown];
   $('feedback').hidden = true;
   $('output').hidden = false;
   $('count').textContent = s.snapshot;
@@ -280,8 +284,8 @@ function render(result, path, token) {
     else if (!warning && s.unique > s.verified_now) notices.push('Включены ранее проверенные вакансии из кеша.');
     else if (warning) notices.push(errors[warning]);
     if (s.attempts && warning && s.unique > s.verified_now) notices.push('В выдаче есть записи из кеша.');
-    if (result.source !== 'P12' && s.unique) notices.push('Источник не подтверждает открытость вакансий. Проверьте статус по ссылке.');
-    if (!s.unique && s.reasons.MARKET_UNKNOWN) notices.push('Часть вакансий исключена без подтверждения рынка найма.');
+    if (result.source !== 'P12' && visible.length) notices.push('Источник не подтверждает открытость вакансий. Проверьте статус по ссылке.');
+    if (!visible.length && s.reasons.MARKET_UNKNOWN) notices.push('Часть вакансий исключена без подтверждения рынка найма.');
     const skipped = result.warnings.filter(w=>w.startsWith('TG_SKIPPED_')).map(w=>Number(w.slice(11))).sort((a,b)=>a-b);
     if (skipped.length) notices.push('Пропущены каналы № '+skipped.join(', ')+' из telegram.json.');
     if (!warning && result.warnings.includes('TRUNCATED') && !result.warnings.includes('PAGE_LIMIT')) notices.push('Получена только часть данных.');
@@ -291,15 +295,20 @@ function render(result, path, token) {
     if (result.warnings.includes('STATUS_LIMIT')) notices.push('Достигнут лимит в 12 проверок статуса.');
     if (result.warnings.includes('INVALID_CARD')) notices.push('Часть карточек не прошла проверку формата.');
     if (result.warnings.includes('STATUS_NOT_FOUND')) notices.push('Часть вакансий больше недоступна.');
-    if (result.items.length) {
-      const end = Math.min(...result.items.map(i=>Date.parse(i.valid_until)));
+    if (visible.length) {
+      const end = Math.min(...visible.map(i=>Date.parse(i.valid_until)));
       expiry = setTimeout(()=>message('Обновите поиск',errors.SNAPSHOT_GONE),Math.max(0,end-Date.now()));
     }
   }
   $('notice').hidden = !notices.length;
   $('notice').textContent = notices.join(' ');
   $('cards').replaceChildren(...result.items.map(i=>job(i,result.request.market)));
-  if (!s.unique) $('cards').append(el('div','panel empty','Совпадений нет. Попробуйте сократить фразу или убрать часть исключений.'));
+  if (!s.unique) $('cards').append(el('div','panel empty',unknown.length
+    ? 'Для выбранного рынка совпадений нет.'
+    : 'Совпадений нет. Попробуйте сократить фразу или убрать часть исключений.'));
+  $('unknownMarket').hidden = !unknown.length;
+  $('unknownTotal').textContent = unknown.length;
+  $('unknownCards').replaceChildren(...unknown.map(i=>job(i,null)));
   $('save').onclick = null;
   if ($('save').hidden) return;
   $('save').onclick = async () => {

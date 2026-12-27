@@ -18,7 +18,7 @@ from pydantic import (
 
 from search_engine.bootstrap import now
 from search_engine.ports import Market
-from search_engine.providers.telegram import channel_name
+from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
 ACCESS = Path("/run/search-access")
@@ -65,8 +65,14 @@ LIVE = {
 }
 
 
-class Access(BaseModel):
+class SourceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    def revision(self):
+        return "local-" + sha256(self.model_dump_json().encode()).hexdigest()[:20]
+
+
+class ApprovedAccess(SourceSettings):
     approved_until: AwareDatetime
     basis: str = Field(min_length=1, max_length=250, pattern=r"\S", repr=False)
     # Only when the upstream contract / notification filter guarantees the hiring
@@ -79,14 +85,12 @@ class Access(BaseModel):
             raise ValueError("Real authorization required")
         return self
 
-    def revision(self):
-        return "local-" + sha256(self.model_dump_json().encode()).hexdigest()[:20]
 
-
-class TelegramAccess(Access):
-    channels: tuple[str, ...] = Field(min_length=1, max_length=10)
+class TelegramAccess(SourceSettings):
+    channels: tuple[str, ...] = Field(min_length=1, max_length=2 * TELEGRAM_PER_MINUTE)
     max_pages: int = Field(default=1, ge=1, le=3)
     interval_minutes: int = Field(default=30, ge=15, le=1440)
+    verified_ru_hiring_scope: bool = False
 
     @field_validator("channels")
     @classmethod
@@ -96,8 +100,15 @@ class TelegramAccess(Access):
             raise ValueError("Duplicate channel")
         return names
 
+    @model_validator(mode="after")
+    def validate_page_count(self):
+        # The 75-second interactive read can span at most two minute windows.
+        if len(self.channels) * self.max_pages > 2 * TELEGRAM_PER_MINUTE:
+            raise ValueError("Too many Telegram pages for one search")
+        return self
 
-class FeedAccess(Access):
+
+class FeedAccess(ApprovedAccess):
     verified_full_snapshot: bool
     feed_url: SecretStr
     interval_hours: int = Field(ge=4, le=24)
@@ -125,7 +136,7 @@ class FeedAccess(Access):
         return "local-" + sha256(value.encode()).hexdigest()[:20]
 
 
-class MailAccess(Access):
+class MailAccess(ApprovedAccess):
     mailbox: str = Field(repr=False, max_length=254, pattern=r"^[^\s@]+@[^\s@]+$")
     sender: str = Field(
         repr=False, max_length=254, pattern=r"^[a-zA-Z0-9._+-]+@(?:[a-z0-9-]+\.)*hh\.ru$"
@@ -161,7 +172,7 @@ def configured(pid):
         raise Fault("CONFIG_REQUIRED") from None
     except (OSError, ValueError):
         raise Fault("CONFIG_INVALID") from None
-    if access.approved_until <= now():
+    if isinstance(access, ApprovedAccess) and access.approved_until <= now():
         raise Fault("ACCESS_EXPIRED")
     return access
 

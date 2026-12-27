@@ -83,6 +83,7 @@ def check(live=False, provider="P12", terms=None, market=None):
         "received": stats.get("received", 0),
         "unique": len(items),
         "unknown_market": stats.get("reasons", {}).get("MARKET_UNKNOWN", 0),
+        "unknown_market_matches": len(data.get("unknown_market_items", [])),
         "no_keyword": stats.get("reasons", {}).get("NO_INCLUDE", 0),
         "verified_now": stats.get("verified_now", 0),
     }

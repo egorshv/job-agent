@@ -20,7 +20,7 @@ from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
 from search_engine.providers.local_jobs import read_feed, read_mail
-from search_engine.providers.telegram import read_telegram
+from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, read_telegram
 from search_engine.stand.sources import (
     LIVE,
     FeedAccess,
@@ -116,6 +116,13 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         policy_revision=access.revision() if access else "local-public-v1",
     )
     end = at + timedelta(days=1)
+    if provider == "TG":
+        basis = "Locally configured public Telegram previews, on-demand search"
+    elif provider == "P12":
+        basis = "Himalayas §113, private local search in tmpfs"
+    else:
+        basis = access.basis
+        end = min(end, access.approved_until)
     grants = tuple(
         Grant(
             owner="live",
@@ -124,10 +131,10 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             operator="local",
             territory="local",
             purpose="LOCAL_SEARCH",
-            basis=access.basis if access else "Himalayas §113, private local search in tmpfs",
+            basis=basis,
             verdict="ALLOW",
             start=at,
-            end=min(end, access.approved_until) if access else end,
+            end=end,
             fields=BASE_FIELDS
             | {"source_url", "company_name", "application_url", "attribution_url"},
         )
@@ -143,7 +150,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             limits = LocalLimits(route, grants, 1, 6)
             interval = timedelta(hours=access.interval_hours)
         elif provider == "TG":
-            limits = LocalLimits(route, grants, 30, 600)
+            limits = LocalLimits(route, grants, TELEGRAM_PER_MINUTE, 600)
             interval = timedelta(minutes=access.interval_minutes)
         else:
             limits = LocalLimits(route, grants, 5000, 60000)

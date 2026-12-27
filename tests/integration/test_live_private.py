@@ -22,10 +22,12 @@ def now():
 
 
 def configure(tmp_path, pid, **changes):
-    data = {
-        "basis": "operator-authorized-test",
-        "approved_until": (now() + timedelta(hours=5)).isoformat(),
-    }
+    data = {}
+    if pid != "TG":
+        data.update(
+            basis="operator-authorized-test",
+            approved_until=(now() + timedelta(hours=5)).isoformat(),
+        )
     if pid == "P14":
         data.update(
             feed_url="https://remote-job.ru/feed.xml?key=private-value",
@@ -118,10 +120,18 @@ def test_requires_local_opt_in(access, pid):
         )
         configure(access, pid, **changes)
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
-        configure(access, pid, approved_until=now().isoformat())
-        assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
         configure(access, pid)
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
+
+
+@pytest.mark.parametrize("pid", ["P14", "P03"])
+def test_feed_and_mail_still_require_current_approval(access, pid):
+    with ui({}) as client:
+        path = "/api/live/runs"
+        configure(access, pid, basis="")
+        assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
+        configure(access, pid, approved_until=now().isoformat())
+        assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
 
 
 def feed(rows, stamp=None, etag='"v1"'):
@@ -171,6 +181,7 @@ def test_remote_job_full_refresh_and_304(engine, access, monkeypatch):
         data = search()
         assert data["stats"]["attempts"] == 0 and data["stats"]["verified_now"] == 0
         assert data["stats"]["reasons"]["MARKET_UNKNOWN"] == 1
+        assert "unknown_market_items" not in data
         assert data["items"][0]["url"] == "https://remote-job.ru/vacancy/show/1/dev"
         due(engine)
         cached = search()
@@ -389,11 +400,15 @@ def test_telegram_public_channels_through_worker(engine, access, monkeypatch):
         assert calls == []
         first = check.check(True, "TG")
         assert first["ok"] and first["unique"] == 2 and first["verified_now"] == 2, first
+        assert first["unknown_market_matches"] == 1
         assert calls == ["/s/job_python", "/s/geekjobs"]
         cached = search()
         assert cached["stats"]["attempts"] == 0 and cached["stats"]["verified_now"] == 0
         assert cached["stats"]["reasons"]["MARKET_UNKNOWN"] == 1
         assert cached["stats"]["reasons"]["NO_INCLUDE"] == 1
+        (unknown,) = cached["unknown_market_items"]
+        assert unknown["url"] == "https://t.me/geekjobs/43"
+        assert unknown["matched"] == ["python"] and unknown["status"] == "LISTED"
         items = cached["items"]
         assert {item["url"] for item in items} == {
             "https://t.me/job_python/42",
@@ -402,11 +417,14 @@ def test_telegram_public_channels_through_worker(engine, access, monkeypatch):
         assert all(item["company"] == "Альфа" and item["title"] == title for item in items)
         assert len({item["job_id"] for item in items}) == 2
         path = check.api("live/runs", body("TG") | {"market": "INTERNATIONAL"})["path"]
-        assert [item["title"] for item in check.api(path)["items"]] == ["Python Engineer"]
+        international = check.api(path)
+        assert [item["title"] for item in international["items"]] == ["Python Engineer"]
+        assert international["unknown_market_items"] == [unknown]
         assert len(calls) == 2
         due(engine)
         replay = search()
         assert replay["items"] == items and replay["stats"]["verified_now"] == 0
+        assert replay["unknown_market_items"] == [unknown]
         title = "Senior Python разработчик"
         due(engine)
         edit = search()
@@ -417,6 +435,41 @@ def test_telegram_public_channels_through_worker(engine, access, monkeypatch):
         with engine.connect() as conn:
             saved = str(conn.scalars(sa.select(t.observation.c.body)).all())
             assert "private-value" not in saved and "example.org" not in saved
+
+
+def test_telegram_unknown_market_respects_titles_exclusions_and_expiry(engine, access):
+    configure(access, "TG", channels=["job_python"])
+    stamp = now() - timedelta(hours=47)
+    html = "".join(
+        post("job_python", i, text, stamp)
+        for i, text in enumerate(
+            [
+                "Python Developer",
+                "Junior Python Developer",
+                "Java Developer<br>Стек: Python",
+                "Python Engineer<br>Hiring: Worldwide",
+            ],
+            start=1,
+        )
+    )
+    service = live_service(
+        engine,
+        provider="TG",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, html=html)),
+    )
+    with ui({"live_tg": service}) as client:
+        query = body("TG") | {"exclude_keywords": ["junior"]}
+        path = "/api/" + client.post("/api/live/runs", json=query).json()["path"]
+        assert service.work_once()
+        data = client.get(path).json()
+        assert data["items"] == [] and data["stats"]["unique"] == data["stats"]["MATCH"] == 0
+        assert data["stats"]["reasons"]["MARKET_UNKNOWN"] == 3
+        (unknown,) = data["unknown_market_items"]
+        assert unknown["title"] == "Python Developer"
+        assert unknown["attribution"] == "https://t.me/job_python"
+        assert datetime.fromisoformat(unknown["valid_until"]) == stamp + timedelta(hours=48)
+        service.clock = lambda: stamp + timedelta(hours=48)
+        assert client.get(path).status_code == 410
 
 
 def test_telegram_channel_failure_isolated_and_rate_limit_stops(engine, access, monkeypatch):
