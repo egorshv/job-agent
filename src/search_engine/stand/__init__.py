@@ -1,5 +1,6 @@
 """Local operator UI. This app is intentionally separate from the v1 recipient API."""
 
+from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -122,7 +123,9 @@ def view(service, mode, run, source=None):
                 checked_at=row.published_at if source == "TG" else row.collected_at,
                 valid_until=row.valid_until.astimezone(UTC),
             )
-            if source == "P13":
+            if source == "P12":
+                item["location_requirements"] = row.location_requirements
+            elif source == "P13":
                 item.update(
                     work_format=row.work_format,
                     relocation_required=row.relocation_required,
@@ -141,6 +144,13 @@ def view(service, mode, run, source=None):
     ]
     if len(items) != report["unique"]:
         raise SnapshotGone
+    if mode == "live" and source == "P12":
+        restricted = []
+        for evidence in result.evidence:
+            if evidence.reason == "LOCATION_RESTRICTED":
+                row = rows[evidence.observation_id]
+                restricted.append(card(row, [row], evidence.matched_keywords))
+        data["location_restricted_items"] = sorted(restricted, key=by_date, reverse=True)
     if mode == "live" and LIVE[source].selectable_market and run.normalized.market != "ALL":
         # The market gate runs before title filtering. Only show matching posts
         # separately, without assigning a country or changing the search report.
@@ -158,6 +168,7 @@ def view(service, mode, run, source=None):
         mode == "live"
         and not items
         and not data.get("unknown_market_items")
+        and not data.get("location_restricted_items")
         and any(i["status"] == "FAILED" for i in report["ingests"])
     ):
         return {**data, "status": "FAILED"}
@@ -228,10 +239,17 @@ def combined_view(services, run_id, sources):
     }
     for key in ("attempts", "received", "invalid"):
         totals[key] = sum(s[key] for s in loads)
-    totals["reasons"] = {
-        reason: sum(s["reasons"][reason] for s in stats) for reason in stats[0]["reasons"]
-    }
+    reasons = Counter()
+    for part in stats:
+        reasons.update(part["reasons"])
+    totals["reasons"] = dict(reasons)
     totals["duration_seconds"] = max(s["duration_seconds"] for s in loads)
+
+    def merge_cards(key):
+        return sorted(
+            (item for part in usable for item in part.get(key, [])), key=by_date, reverse=True
+        )
+
     data.update(
         request=usable[0]["request"],
         status="COMPLETED"
@@ -241,10 +259,9 @@ def combined_view(services, run_id, sources):
         providers={
             pid: p["providers"][pid] if "items" in p else "failed" for pid, p in parts.items()
         },
-        items=sorted((i for p in usable for i in p["items"]), key=by_date, reverse=True),
-        unknown_market_items=sorted(
-            (i for p in usable for i in p.get("unknown_market_items", [])), key=by_date, reverse=True
-        ),
+        items=merge_cards("items"),
+        unknown_market_items=merge_cards("unknown_market_items"),
+        location_restricted_items=merge_cards("location_restricted_items"),
     )
     return data
 

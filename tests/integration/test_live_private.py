@@ -780,9 +780,13 @@ def test_live_combines_isolated_queues_periods_and_partial_results(engine, secon
         "applicationLink": guid + "?utm_source=api",
         "companyName": "Example",
         "title": "Python Engineer",
-        "locationRestrictions": ["Ireland"],
         "pubDate": int((base - timedelta(hours=28)).timestamp()),
         "expiryDate": int((base + timedelta(hours=2)).timestamp()),
+    }
+    restricted = listing | {
+        "guid": guid + "-restricted",
+        "applicationLink": guid + "-restricted?utm_source=api",
+        "locationRestrictions": ["Ireland"],
     }
 
     def respond(req):
@@ -809,8 +813,9 @@ def test_live_combines_isolated_queues_periods_and_partial_results(engine, secon
             if req.url.params["q"] == "engineer":
                 return httpx.Response(200, json={"jobs": [{}]})
             assert "worldwide" not in req.url.params
-            return httpx.Response(200, json={"jobs": [listing]})
-        return httpx.Response(200, json={"job": listing})
+            return httpx.Response(200, json={"jobs": [listing, restricted]})
+        current = restricted if req.url.path.endswith("-restricted") else listing
+        return httpx.Response(200, json={"job": current})
 
     transport = httpx.MockTransport(respond)
     public = live_service(engine, transport=transport)
@@ -839,18 +844,22 @@ def test_live_combines_isolated_queues_periods_and_partial_results(engine, secon
         assert not calls
         _, day = search(24)
         assert [i["markets"] for i in day["items"]] == [["RU"]]
-        assert day["stats"]["attempts"] == len(calls) == 3
-        _, two_days = search(48)
+        assert not day["location_restricted_items"]
+        assert day["stats"]["attempts"] == len(calls) == 4
+        _, two_days = search(48, sources=["TG", "P12"])
         assert [i["date_kind"] for i in two_days["items"]] == ["published", "updated", "published"]
         assert two_days["stats"]["attempts"] == 0
         assert two_days["stats"]["reasons"]["EXCLUDED"] == 1
         assert not two_days["unknown_market_items"]
         assert two_days["items"][1]["markets"] == []
         assert two_days["items"][1]["url"] == listing["applicationLink"]
+        assert two_days["stats"]["reasons"]["LOCATION_RESTRICTED"] == 1
+        assert two_days["location_restricted_items"][0]["url"] == restricted["applicationLink"]
         path, week = search(168)
         assert len(week["items"]) == 4
         assert week["items"][-1]["markets"] == ["INTERNATIONAL"]
-        assert calls.count("t.me") == calls.count("himalayas.app") == 2
+        assert calls.count("t.me") == 2 and calls.count("himalayas.app") == 3
+        assert week["location_restricted_items"] == two_days["location_restricted_items"]
         _, partial = search(168, title_keywords=["Developer"])
         assert partial["status"] == "PARTIAL"
         assert partial["providers"]["P12"] == "failed"

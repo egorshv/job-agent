@@ -112,6 +112,9 @@ class Observation(Record):
     job_title: str = Field(min_length=1)
     job_market: tuple[Market, ...]
     market_reason: str = Field(min_length=1)
+    # Matching needs the scope even when the worker drops optional display fields.
+    eligible_scope: Literal["WORLDWIDE", "LIST"] | None = None
+    location_requirements: tuple[str, ...] | None = None
     job_status: Literal["OPEN", "UNKNOWN", "CLOSED"] = "UNKNOWN"
     collected_at: AwareDatetime
     valid_until: AwareDatetime | None = None  # effective freshness boundary
@@ -142,6 +145,7 @@ OPTIONAL_FIELDS = frozenset(
         "work_format",
         "relocation_required",
         "job_location",
+        "location_requirements",
     }
 )
 
@@ -185,6 +189,7 @@ class Evidence(Record):
         "FRESHNESS_UNKNOWN",
         "DATE_UNKNOWN",
         "OUTSIDE_PERIOD",
+        "LOCATION_RESTRICTED",
         "MARKET_UNKNOWN",
         "OTHER_MARKET",
         "NO_INCLUDE",
