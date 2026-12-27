@@ -158,6 +158,7 @@ class Registry:
     def local_pilot(cls, route: Route) -> Self:
         """The stand has exactly one owner-authorized route per isolated schema."""
         if (route.provider_id, route.channel) not in {
+            ("P02", "REST"),
             ("P14", "XML"),
             ("P03", "EMAIL"),
             ("P13", "HTML"),

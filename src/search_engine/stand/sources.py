@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from search_engine.bootstrap import now
-from search_engine.ports import Market
+from search_engine.ports import MarketFilter
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
@@ -30,7 +30,7 @@ ACCESS = Path("/run/search-access")
 class Pilot:
     key: str
     name: str
-    market: Market
+    market: MarketFilter
     terms: tuple[str, ...]
     info: str
     selectable_market: bool = False
@@ -43,6 +43,14 @@ LIVE = {
         "INTERNATIONAL",
         ("Engineer",),
         "В Himalayas отправятся до трёх поисковых фраз. Проверим до 12 карточек с первых страниц.",
+    ),
+    "P02": Pilot(
+        "hirify",
+        "Hirify",
+        "ALL",
+        ("Engineer",),
+        "Hirify получит до трёх фраз для поиска по названиям вакансий на карьерных сайтах.",
+        selectable_market=True,
     ),
     "P14": Pilot(
         "remote-job",
@@ -93,6 +101,37 @@ class ApprovedAccess(SourceSettings):
         if self.basis.strip() == "synthetic-v1":
             raise ValueError("Real authorization required")
         return self
+
+
+class HirifyAccess(ApprovedAccess):
+    api_key: SecretStr = Field(repr=False)
+    verified_career_sites_only: bool
+    # Group names are local. The actual filter codes come from the account's guide.
+    sources: dict[Literal["Global", "Ru-global"], str] = Field(min_length=1)
+    request_budget_path: str = Field(max_length=128, pattern=r"^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$")
+    max_pages: int = Field(default=1, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def validate_search(self):
+        if not re.fullmatch(r"[!-~]{1,8192}", self.api_key.get_secret_value()):
+            raise ValueError("Invalid API key")
+        codes = {code.lower() for code in self.sources.values()}
+        if not self.verified_career_sites_only or len(codes) != len(self.sources):
+            raise ValueError("Verified career sites required")
+        for code in codes:
+            if (
+                not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", code, re.ASCII)
+                or code in {"all", "any", "tg", "sources"}
+                or "telegram" in code
+                or "hirify" in code
+            ):
+                raise ValueError("Invalid career site code")
+        return self
+
+    def revision(self):
+        # SecretStr is redacted by model_dump_json. Never reuse another key's snapshot.
+        value = super().revision() + self.api_key.get_secret_value()
+        return "local-" + sha256(value.encode()).hexdigest()[:20]
 
 
 class TelegramAccess(SourceSettings):
@@ -186,6 +225,7 @@ class RemocateMail(ApprovedAccess):
 
 
 _CONFIGS = {
+    "P02": TypeAdapter(HirifyAccess),
     "P14": TypeAdapter(FeedAccess),
     "P03": TypeAdapter(MailAccess),
     "P13": TypeAdapter(RemocateCatalog | RemocateMail),

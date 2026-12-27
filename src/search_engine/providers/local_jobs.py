@@ -10,7 +10,7 @@ from search_engine.domain.freshness import DAILY_DIGEST, SIX_HOUR_XML, WEEKLY_DI
 from search_engine.domain.market import GeoEvidence, classify
 from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
-from search_engine.providers import remocate
+from search_engine.providers import hirify, remocate
 from search_engine.providers.batch import Batch
 from search_engine.providers.remote_job import download
 from search_engine.providers.telegram import valid_post
@@ -18,6 +18,7 @@ from search_engine.transport.http import Fault
 from search_engine.transport.mail import Gmail, text_links
 
 CREDIT = {
+    "P02": hirify.ORIGIN,
     "P12": "https://himalayas.app",
     "P14": "https://remote-job.ru",
     "P03": "https://hh.ru",
@@ -31,6 +32,8 @@ _FIELDS = frozenset({"source_url", "application_url", "company_name", "attributi
 def valid_link(provider, url):
     if not isinstance(url, str) or len(url) > 2048:
         return False
+    if provider == "P02":
+        return hirify.valid_job(url)
     if provider == "P13":
         return remocate.valid_job(url)
     if provider == "P12":

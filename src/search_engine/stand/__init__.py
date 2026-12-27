@@ -122,9 +122,10 @@ def view(service, mode, run, source=None):
                 checked_at=row.published_at if source == "TG" else row.collected_at,
                 valid_until=row.valid_until.astimezone(UTC),
             )
+            if source in ("P02", "P13"):
+                item["work_format"] = row.work_format
             if source == "P13":
                 item.update(
-                    work_format=row.work_format,
                     relocation_required=row.relocation_required,
                     job_location=row.job_location,
                 )
@@ -243,7 +244,9 @@ def combined_view(services, run_id, sources):
         },
         items=sorted((i for p in usable for i in p["items"]), key=by_date, reverse=True),
         unknown_market_items=sorted(
-            (i for p in usable for i in p.get("unknown_market_items", [])), key=by_date, reverse=True
+            (i for p in usable for i in p.get("unknown_market_items", [])),
+            key=by_date,
+            reverse=True,
         ),
     )
     return data

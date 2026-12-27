@@ -23,6 +23,9 @@ const errors = {
   CONFIG_INVALID:'Проверьте поля файла настроек и права на его чтение.',
   RESTART_REQUIRED:'Настройки изменились. Выполните docker compose restart app и обновите страницу.',
   ACCESS_EXPIRED:'Срок разрешения истёк. Проверьте условия источника.',
+  HIRIFY_BUDGET:'Не удалось проверить общую квоту Hirify. Сверьте request_budget_path в hirify.json с ответом /me.',
+  ORIGIN_ISOLATION_REQUIRED:'Проверьте коды карьерных сайтов в hirify.json по справочнику фильтров Hirify.',
+  HIRIFY_PAGE_LIMIT:'В Hirify есть ещё вакансии. Достигнут лимит страниц из hirify.json.',
   GMAIL_TOKEN_REQUIRED:'Требуется действующий токен Gmail с правом gmail.readonly в файле gmail.token.',
   LABEL_UNAVAILABLE:'Проверьте метку выбранного источника в выделенном ящике Gmail.',
   MAILBOX_MISMATCH:'Токен выдан другому ящику. Выберите выделенный ящик для автопоиска.',
@@ -159,6 +162,7 @@ function dateHint() {
   const hints = [];
   if (live && $('period').value) {
     if (ids.includes('P12')) hints.push('Для Himalayas учитываем дату обновления.');
+    if (ids.includes('P02')) hints.push('В карточках Hirify нет даты публикации. Снимите ограничение по времени, чтобы их увидеть.');
     if (ids.includes('P03')) hints.push('Для HeadHunter учитываем дату письма.');
     if (ids.includes('P13')) hints.push(settings.live.P13.channel==='EMAIL'
       ? 'Для Remocate учитываем дату письма.'
@@ -285,7 +289,7 @@ function job(item) {
   if (item.conflict) extra.append(pair('Варианты названия',item.titles.join(' / ')));
   container.append(summary,extra);
   if (live) {
-    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
+    const dateLabel = {P02:'Получено',P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
     links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),
@@ -303,7 +307,7 @@ function sourceNotice(id, {stats, status, warnings}) {
   if (['FAILED','BLOCKED','CANCELLED'].includes(status)) {
     notes.push(errors[warning] || 'Поиск не завершён. Попробуйте позже.');
   } else {
-    if (!stats.attempts) notes.push('Результат из кеша. Интервал обновления — '+settings.live[id].minutes+' мин.');
+    if (!stats.attempts && warning!=='RATE_LIMITED') notes.push('Результат из кеша. Интервал обновления — '+settings.live[id].minutes+' мин.');
     else if (stats.unique > stats.verified_now) notes.push('Часть вакансий из кеша.');
     if (warning && (stats.attempts || warning !== 'REFRESH_UNCONFIRMED')) notes.push(errors[warning]);
     if (!warning && warnings.includes('TRUNCATED') && !warnings.includes('PAGE_LIMIT')) notes.push('Получена только часть данных.');

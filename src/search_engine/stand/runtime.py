@@ -20,6 +20,8 @@ from search_engine.domain.freshness import DAILY_DIGEST, WEEKLY_DIGEST
 from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
+from search_engine.providers.hirify import FIELDS as HIRIFY_FIELDS
+from search_engine.providers.hirify import Hirify
 from search_engine.providers.local_jobs import read_feed, read_mail
 from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
 from search_engine.providers.remocate import read_catalog
@@ -27,6 +29,7 @@ from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, read_telegram
 from search_engine.stand.sources import (
     LIVE,
     FeedAccess,
+    HirifyAccess,
     MailAccess,
     RemocateCatalog,
     RemocateMail,
@@ -112,6 +115,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         access = configured(provider)
     if not (
         (provider == "P12" and access is None)
+        or (provider == "P02" and isinstance(access, HirifyAccess))
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
         or (provider == "P13" and isinstance(access, (RemocateCatalog, RemocateMail)))
@@ -137,10 +141,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
     else:
         basis = access.basis
         end = min(end, access.approved_until)
-    fields = (
-        REMOCATE_FIELDS
-        if provider == "P13"
-        else {"source_url", "company_name", "application_url", "attribution_url"}
+    fields = {"P02": HIRIFY_FIELDS, "P13": REMOCATE_FIELDS}.get(
+        provider, {"source_url", "company_name", "application_url", "attribution_url"}
     )
     grants = tuple(
         Grant(
@@ -164,7 +166,16 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         )
         ingestion = LiveSearch(db, permits, now, transport=transport, interactive=True)
     else:
-        if provider == "P14":
+
+        def check_access():
+            if configured(provider).revision() != route.policy_revision:
+                raise Fault("RESTART_REQUIRED")
+
+        if provider == "P02":
+            limits = LocalLimits(route, grants, 12, 120)
+            interval = timedelta(hours=4)
+            hirify = Hirify(access, check_access)
+        elif provider == "P14":
             limits = LocalLimits(route, grants, 1, 6)
             interval = timedelta(hours=access.interval_hours)
         elif provider == "TG":
@@ -178,13 +189,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             limits = LocalLimits(route, grants, 1000 if provider == "P13" else 5000, 60000)
             interval = timedelta(minutes=15)
 
-        def check_access():
-            if configured(provider).revision() != route.policy_revision:
-                raise Fault("RESTART_REQUIRED")
-
-        def read(http, cursor, fetch_scope):
+        def read(http, cursor_or_phrases, fetch_scope):
             # A queued job must not use credentials from a changed configuration.
+            if provider == "P02":
+                return hirify.search(http, cursor_or_phrases)
             check_access()
+            cursor = cursor_or_phrases
             if provider == "P14":
                 return read_feed(http, cursor, access)
             history = WEEKLY_DIGEST if fetch_scope == "week" else DAILY_DIGEST
@@ -212,7 +222,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             read=read,
             interval=interval,
             transport=transport,
-            feed=True,
+            feed=provider != "P02",
         )
     return Service(
         db,

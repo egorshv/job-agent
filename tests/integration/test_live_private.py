@@ -28,7 +28,14 @@ def configure(tmp_path, pid, **changes):
             basis="operator-authorized-test",
             approved_until=(now() + timedelta(hours=5)).isoformat(),
         )
-    if pid == "P14":
+    if pid == "P02":
+        data.update(
+            api_key="private-value",
+            verified_career_sites_only=True,
+            sources={"Global": "global"},
+            request_budget_path="quota.agent_data_requests",
+        )
+    elif pid == "P14":
         data.update(
             feed_url="https://remote-job.ru/feed.xml?key=private-value",
             interval_hours=6,
@@ -107,16 +114,17 @@ def pilot(engine, pid, responder, monkeypatch):
         yield search
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG"])
+@pytest.mark.parametrize("pid", ["P02", "P14", "P03", "P13", "TG"])
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        assert set(settings) == {"P12", "P14", "P03", "P13", "TG"}
+        assert set(settings) == {"P12", "P02", "P14", "P03", "P13", "TG"}
         assert settings[pid]["issue"] == "CONFIG_REQUIRED"
         path = "/api/live/runs"
         assert client.post(path, json=body(pid) | {"public_read": True}).status_code == 422
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_REQUIRED"
         changes = {
+            "P02": {"verified_career_sites_only": False},
             "P14": {"feed_url": "https://remote-job.ru.example.com/feed"},
             "TG": {"channels": ["job_python/1"]},
             "P13": {"category": "../jobs"},
@@ -128,14 +136,95 @@ def test_requires_local_opt_in(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13"])
-def test_feed_and_mail_still_require_current_approval(access, pid):
+@pytest.mark.parametrize("pid", ["P02", "P14", "P03", "P13"])
+def test_approved_sources_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
         configure(access, pid, basis="")
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
         configure(access, pid, approved_until=now().isoformat())
         assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
+
+
+def test_hirify_live_query_cache_and_key_rotation(engine, access, monkeypatch):
+    configure(access, "P02")
+    calls = []
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer private-value"
+        path = request.url.path
+        calls.append(path)
+        if path.endswith("/me"):
+            data = {"quota": {"agent_data_requests": {"remaining": 10}}}
+        elif path.endswith("/guide"):
+            data = {"guide": "sources: global, ru_global"}
+        else:
+            assert request.url.params["search"] == "python"
+            data = [
+                {
+                    "vacancy_id": 42,
+                    "title": "Python Developer",
+                    "slug": "42-python",
+                    "work_format": ["remote"],
+                    "details": "private-value",
+                },
+                {"vacancy_id": 43, "title": "Python Intern", "slug": "43-intern"},
+            ]
+        return httpx.Response(
+            200, json={"ok": True, "data": data, "meta": {"page": 1, "total": 2, "per_page": 20}}
+        )
+
+    with pilot(engine, "P02", respond, monkeypatch) as search:
+        result = check.check(True, "P02", ["Python"])
+        assert result["ok"] and result["unique"] == 2 and result["attempts"] == 3, result
+        query = body("P02") | {"market": "ALL", "exclude_keywords": ["intern"]}
+        path = check.api("live/runs", query)["path"]
+        cached = check.api(path)
+        assert cached["stats"]["attempts"] == 0
+        assert cached["stats"]["reasons"]["EXCLUDED"] == 1
+        (item,) = cached["items"]
+        assert item["status"] == "LISTED" and item["work_format"] == "REMOTE"
+        assert item["url"] == "https://hirify.me/jobs/42-python"
+        assert item["markets"] == [] and item["date"] is None
+        assert len(search()["unknown_market_items"]) == 2
+        dated = check.api("live/runs", query | {"published_within_hours": 24})
+        assert check.api(dated["path"])["stats"]["reasons"]["DATE_UNKNOWN"] == 2
+        assert len(calls) == 3
+
+    service = live_service(engine, provider="P02", transport=httpx.MockTransport(respond))
+    with ui({"live_p02": service}) as client:
+        queued = client.post("/api/live/runs", json=query | {"title_keywords": ["Rust"]})
+        assert queued.status_code == 202
+        configure(access, "P02", api_key="changed")
+        assert service.work_once() and len(calls) == 3
+        assert client.get("/api/" + path).json()["code"] == "RESTART_REQUIRED"
+
+
+def test_hirify_rate_limit_isolated_from_other_sources(engine, second_engine, access):
+    configure(access, "P02")
+    configure(access, "P14")
+    calls = []
+
+    def respond(request):
+        if request.url.host == "api.hirify.me":
+            calls.append(request.url.path)
+            return httpx.Response(429, headers={"Retry-After": "600"})
+        assert request.url.host == "remote-job.ru" and "authorization" not in request.headers
+        return feed(job(1))
+
+    transport = httpx.MockTransport(respond)
+    hirify = live_service(engine, provider="P02", transport=transport)
+    xml = live_service(second_engine, provider="P14", transport=transport)
+    with ui({"live_p02": hirify, "live_p14": xml}) as client:
+        for term in ("Python", "developer"):
+            query = body("P02") | {"sources": ["P02", "P14"], "title_keywords": [term]}
+            run = client.post("/api/live/runs", json=query).json()
+            assert hirify.work_once() and xml.work_once()
+            result = client.get("/api/" + run["path"]).json()
+            assert result["status"] == "PARTIAL"
+            assert "RATE_LIMITED" in result["details"]["P02"]["warnings"]
+            assert [item["sources"] for item in result["items"]] == [["P14"]]
+    assert calls == ["/api/agent/me"]
 
 
 def feed(rows, stamp=None, etag='"v1"'):
