@@ -233,6 +233,12 @@ remote-job.json
 remocate.json
 remocate-mail.json
 telegram.json
+greenhouse.json
+lever.json
+ashby.json
+!/ops/examples/greenhouse.json
+!/ops/examples/lever.json
+!/ops/examples/ashby.json
 !/ops/examples/hh.json
 !/ops/examples/remote-job.json
 !/ops/examples/remocate.json

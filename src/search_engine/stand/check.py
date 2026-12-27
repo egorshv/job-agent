@@ -105,11 +105,11 @@ if __name__ == "__main__":
         "--term", action="append", help="Live title phrase (repeat up to three times)"
     )
     parser.add_argument(
-        "--market", choices=("RU", "INTERNATIONAL"), help="Market for Telegram or Remocate"
+        "--market", choices=("ALL", "RU", "INTERNATIONAL"), help="Market for a configurable source"
     )
     args = parser.parse_args()
     if args.market and not (args.live and LIVE[BY_NAME[args.live]].selectable_market):
-        parser.error("--market requires --live telegram or --live remocate")
+        parser.error("--market requires a --live source with a selectable market")
     if args.term and (not args.live or len(args.term) > 3):
         parser.error("--term requires --live and accepts up to three phrases")
     try:

@@ -20,6 +20,7 @@ from pydantic import (
 
 from search_engine.bootstrap import now
 from search_engine.ports import MarketFilter
+from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
@@ -74,6 +75,18 @@ LIVE = {
         "В Telegram проверим публикации из настроенных публичных каналов.",
         selectable_market=True,
     ),
+    **{
+        pid: Pilot(
+            board.name.lower(),
+            board.name,
+            "ALL",
+            ("Engineer",),
+            f"{board.name} проверит вакансии компаний из {board.name.lower()}.json. "
+            "Поиск по заголовкам выполняется локально.",
+            selectable_market=True,
+        )
+        for pid, board in CAREER_BOARDS.items()
+    },
 }
 
 
@@ -211,6 +224,7 @@ _CONFIGS = {
     "P03": TypeAdapter(MailAccess),
     "P13": TypeAdapter(RemocateCatalog | RemocateMail),
     "TG": TypeAdapter(TelegramAccess),
+    **{pid: TypeAdapter(CareerAccess) for pid in CAREER_BOARDS},
 }
 
 

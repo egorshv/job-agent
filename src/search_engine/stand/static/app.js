@@ -160,6 +160,8 @@ function dateHint() {
   const hints = [];
   if (live && $('period').value) {
     if (ids.includes('P12')) hints.push('Для Himalayas учитываем дату обновления.');
+    if (ids.includes('P16')) hints.push('Для Greenhouse учитываем дату обновления.');
+    if (ids.includes('P17')) hints.push('Если Lever не передал дату, вакансия видна только без ограничения по времени.');
     if (ids.includes('P03')) hints.push('Для HeadHunter учитываем дату письма.');
     if (ids.includes('P13')) hints.push(settings.live.P13.channel==='EMAIL'
       ? 'Для Remocate учитываем дату письма.'
@@ -277,7 +279,8 @@ function job(item) {
     const stamp = new Date(item.date).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
     meta.append(el('span',null,dates[item.date_kind]+' '+stamp));
   }
-  if (item.work_format === 'REMOTE') meta.append(el('span',null,'Удалённо'));
+  const format = {REMOTE:'Удалённо',HYBRID:'Гибрид',ONSITE:'В офисе'}[item.work_format];
+  if (format) meta.append(el('span',null,format));
   if (item.relocation_required) meta.append(el('span',null,'Переезд'));
   if (item.job_location) meta.append(el('span',null,item.job_location));
   const tags = el('div','tags');
@@ -297,7 +300,10 @@ function job(item) {
   if (live) {
     if (himalayas) extra.append(pair('Требования к локации',
       locations ? locations.join(', ') || 'Кандидаты из любой страны' : 'Не указаны'));
-    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
+    const dateLabel = {
+      P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на',
+      P16:'В каталоге на',P17:'В каталоге на',P18:'В каталоге на'
+    }[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
     links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),
@@ -320,6 +326,7 @@ function sourceNotice(id, {stats, status, warnings}) {
     if (warning && (stats.attempts || warning !== 'REFRESH_UNCONFIRMED')) notes.push(errors[warning]);
     if (!warning && warnings.includes('TRUNCATED') && !warnings.includes('PAGE_LIMIT')) notes.push('Получена только часть данных.');
     if (warnings.includes('PAGE_LIMIT')) notes.push('Проверена первая страница по каждой фразе.');
+    if (warnings.includes('BOARD_PAGE_LIMIT')) notes.push('Для части компаний проверены только первые 300 вакансий.');
     if (warnings.includes('STATUS_UNKNOWN')) notes.push('Вакансии с неизвестным статусом исключены.');
     if (warnings.includes('STATUS_LIMIT')) notes.push('Достигнут лимит в 12 проверок статуса.');
     if (warnings.includes('INVALID_CARD')) notes.push('Часть карточек не прошла проверку формата.');
@@ -327,6 +334,8 @@ function sourceNotice(id, {stats, status, warnings}) {
   }
   const skipped = warnings.filter(w=>w.startsWith('TG_SKIPPED_')).map(w=>Number(w.slice(11))).sort((a,b)=>a-b);
   if (skipped.length) notes.push('Пропущены каналы № '+skipped.join(', ')+' из telegram.json.');
+  const boards = warnings.filter(w=>w.startsWith('BOARD_SKIPPED_')).map(w=>Number(w.slice(14))).sort((a,b)=>a-b);
+  if (boards.length) notes.push('Пропущены компании № '+boards.join(', ')+' из '+settings.live[id].config_file+'.');
   return notes.length ? providerName(id)+' · '+notes.join(' ') : '';
 }
 function render(result, path, token) {

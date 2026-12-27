@@ -40,19 +40,52 @@ def test_catalogue_agrees_with_inventory_and_never_activates_by_default():
     root = Path(__file__).resolve().parents[2]
     with (root / "docs/job-search-engine/capabilities.csv").open(encoding="utf-8-sig") as file:
         matrix = list(csv.DictReader(file))
-    for item, source in zip(data, matrix, strict=True):
+    assert len(data) == 15
+    for item, source in zip(data, matrix[:15], strict=True):
         assert item["provider_id"] == source["Provider ID"]
         assert item["name"] == source["Provider Name"]
         assert item["readiness"] == source["Readiness Status"]
         assert item["fallback"] and item["limitation"] and not item["production_enabled"]
         assert bool(item["endpoints"]) == (item["readiness"] != "MANUAL_ONLY")
         assert all(path["health"] == "DISABLED" for path in item["endpoints"])
+    for pid, source in zip(("P16", "P17", "P18"), matrix[15:], strict=True):
+        assert pid == source["Provider ID"]
+        route = Route(provider_id=pid, channel="REST", policy_revision="local-test")
+        (item,) = Registry.local_pilot(route).describe()
+        assert item["provider_id"] == pid and item["name"] == source["Provider Name"]
+        assert item["readiness"] == source["Readiness Status"]
+        assert item["fallback"] and item["limitation"] and not item["production_enabled"]
+        (endpoint,) = item["endpoints"]
+        assert endpoint["pilot"] and endpoint["health"] == "READY"
+        assert endpoint["channel"] == "REST" and endpoint["capability"] == "FEED"
     policy = FixturePolicy()
     plans = Registry().plan("test", QUERY, "fresh", NOW, policy)
     assert sum(plan.reason == "MANUAL_ONLY" for plan in plans) == 8
     assert plans[1].reason == "ORIGIN_ISOLATION_REQUIRED"
     assert not any(plan.selected for plan in plans)
     assert not policy.operations
+
+
+@pytest.mark.parametrize("name", ["greenhouse", "lever", "ashby"])
+def test_board_templates_require_approval_and_valid_employers(name):
+    from search_engine.stand.sources import CareerAccess
+
+    root = Path(__file__).resolve().parents[2]
+    raw = (root / "ops/examples" / f"{name}.json").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        CareerAccess.model_validate_json(raw)
+    profile = json.loads(raw)
+    profile.update(basis="test approval", approved_until="2030-01-01T00:00:00Z")
+    approved = CareerAccess.model_validate_json(json.dumps(profile))
+    assert approved.boards == profile["boards"]
+    for invalid in (
+        {"a": "First", "A": "Second"},
+        {"alpha": "   "},
+        {"a%2fb": "Alpha"},
+        {"a": "https://example.org"},
+    ):
+        with pytest.raises(ValueError):
+            CareerAccess.model_validate_json(json.dumps(profile | {"boards": invalid}))
 
 
 def test_local_uses_only_search_permission_and_returns_all_synthetic_routes():

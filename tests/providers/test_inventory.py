@@ -17,9 +17,12 @@ class InventoryTest(unittest.TestCase):
             cls.rows = list(csv.DictReader(stream))
 
     def test_inventory_matches_review(self):
-        self.assertEqual(len(self.rows), 15)
+        self.assertEqual(len(self.rows), 18)
         names = {row["Provider ID"]: row["Provider Name"] for row in self.rows}
-        self.assertEqual(set(names), {f"P{i:02}" for i in range(1, 16)})
+        self.assertEqual(set(names), {f"P{i:02}" for i in range(1, 19)})
+        self.assertEqual(
+            [names[k] for k in ("P16", "P17", "P18")], ["Greenhouse", "Lever", "Ashby"]
+        )
         review = (ROOT / "config/providers/README.md").read_text(encoding="utf-8")
         reviewed = {}
         for line in review.splitlines():
@@ -39,8 +42,6 @@ class InventoryTest(unittest.TestCase):
                 manual = key in MANUAL
                 self.assertEqual(row["Readiness Status"] == "MANUAL_ONLY", manual)
                 self.assertEqual(row["Integration Type"] == "Telegram", manual)
-                self.assertEqual(
-                    row["Compliance Status"], "RESTRICTED" if manual else "PENDING"
-                )
+                self.assertEqual(row["Compliance Status"], "RESTRICTED" if manual else "PENDING")
                 if manual:
                     self.assertEqual(row["Recommended Polling"], "OFF")

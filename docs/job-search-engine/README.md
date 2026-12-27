@@ -12,7 +12,7 @@
 | Выбранные варианты и последствия | [Реестр ADR](adr/README.md) |
 | Назначения и зависимости | [План по волнам](plan.md) · [Таблица 30 задач](backlog.csv) · [Протокол приёмки](acceptance.md) |
 | Задания по ролям | [LEAD](agents/lead.md) · [CORE](agents/core.md) · [DB](agents/db.md) · [INT](agents/int.md) · [QA](agents/qa.md) |
-| Подключение источников | [Матрица 15 × 39](capabilities.csv) · [Проверка условий](evidence.md) · [Реестр и транспорт](providers.md) |
+| Подключение источников | [Матрица 18 × 39](capabilities.csv) · [Проверка условий](evidence.md) · [Реестр и транспорт](providers.md) |
 | Контракты ядра | [Поиск и отчёт](search.md) · [Данные, идентификация и права](data.md) |
 | Проверяемые примеры | [Схема запроса](contracts/search-request.schema.json) · [Схема ответа](contracts/result-page.schema.json) · [Страница](contracts/result-page.example.json) · [Приёмочные векторы](contracts/cases.json) |
 
