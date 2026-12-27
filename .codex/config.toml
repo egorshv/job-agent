@@ -1,0 +1,3 @@
+[agents]
+# Лимит подагентов без ведущего, включая независимого рецензента.
+max_concurrent_threads_per_session = 3
