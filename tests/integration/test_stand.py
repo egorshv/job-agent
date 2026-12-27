@@ -133,6 +133,8 @@ def test_stand_confirmed_jobs_cache_and_expiry(engine):
         assert data["stats"]["received"] == data["stats"]["attempts"] == len(calls) == 6
         assert data["stats"]["verified_now"] == data["stats"]["unique"] == 1
         assert data["stats"]["reasons"]["EXCLUDED"] == 1
+        assert data["stats"]["reasons"]["LOCATION_RESTRICTED"] == 1
+        assert data["location_restricted_items"][0]["location_requirements"] == ["Ireland"]
         assert "not-for-export" not in str(data)
         (row,) = data["items"]
         assert row["status"] == "OPEN" and row["url"] == listing["applicationLink"]
@@ -140,6 +142,73 @@ def test_stand_confirmed_jobs_cache_and_expiry(engine):
         _, cached = run(client, service, "live", REQUEST)
         assert cached["stats"]["attempts"] == cached["stats"]["verified_now"] == 0
         assert len(calls) == 6 and cached["items"] == data["items"]
+        service.clock = lambda: datetime.now(UTC) + timedelta(minutes=16)
+        assert client.get(path).status_code == 410
+
+
+def test_all_markets_separates_only_fresh_matching_location_restrictions(engine):
+    unknown = card("unknown")
+    del unknown["locationRestrictions"]
+    india = {"locationRestrictions": ["India"]}
+    at = datetime.now(UTC)
+    jobs = [
+        card("world", timezoneRestrictions=[5.5]),
+        unknown,
+        card("india", **india),
+        card(
+            "multiple",
+            locationRestrictions=["Canada", "Mexico"],
+            pubDate=(at - timedelta(hours=1)).timestamp(),
+        ),
+        card("old", pubDate=(at - timedelta(days=2)).timestamp(), **india),
+        card("excluded", "Intern Engineer", **india),
+        card("unrelated", "Designer", **india),
+        card("closed", **india),
+    ]
+
+    def respond(req):
+        if req.url.path.endswith("/search"):
+            assert "worldwide" not in req.url.params
+            return httpx.Response(200, json={"jobs": jobs})
+        if req.url.path.endswith("/closed"):
+            return httpx.Response(410)
+        slug = req.url.path.split("/")[-1]
+        current = next(j for j in jobs if j["guid"].endswith("/" + slug))
+        return httpx.Response(200, json={"job": current})
+
+    service = live_service(engine, transport=httpx.MockTransport(respond))
+    query = REQUEST | {"market": "ALL", "published_within_hours": 24}
+    with ui("live", service) as client:
+        _, data = run(client, service, "live", query)
+        stats = data["stats"]
+        assert stats["MATCH"] == stats["unique"] == stats["verified_now"] == 2
+        assert stats["snapshot"] == sum(stats["reasons"].values()) == len(jobs)
+        assert stats["reasons"]["LOCATION_RESTRICTED"] == 2
+        assert {i["url"]: i["location_requirements"] for i in data["items"]} == {
+            jobs[0]["applicationLink"]: [],
+            unknown["applicationLink"]: None,
+        }
+        restricted = data["location_restricted_items"]
+        assert [i["location_requirements"] for i in restricted] == [["India"], ["Canada", "Mexico"]]
+        assert all(i["matched"] == ["engineer"] and i["markets"] == [] for i in restricted)
+        _, cached = run(client, service, "live", query)
+        assert cached["stats"]["attempts"] == 0
+        assert cached["location_restricted_items"] == restricted
+
+
+def test_restricted_only_results_expire_like_main_cards(engine):
+    job = card("india", locationRestrictions=["India"])
+
+    def respond(req):
+        data = {"jobs": [job]} if req.url.path.endswith("/search") else {"job": job}
+        return httpx.Response(200, json=data)
+
+    service = live_service(engine, transport=httpx.MockTransport(respond))
+    with ui("live", service) as client:
+        path, data = run(client, service, "live", REQUEST | {"market": "ALL"})
+        assert data["items"] == []
+        assert data["stats"]["unique"] == data["stats"]["MATCH"] == 0
+        assert data["location_restricted_items"][0]["url"] == job["applicationLink"]
         service.clock = lambda: datetime.now(UTC) + timedelta(minutes=16)
         assert client.get(path).status_code == 410
 
@@ -188,7 +257,11 @@ def test_live_origin_failure_never_becomes_demo(engine):
 
 
 def test_interactive_call_limit_prioritizes_titles(engine):
-    cards = [card(str(i), "Designer") for i in range(19)] + [card("19")]
+    cards = (
+        [card(str(i), "Designer") for i in range(7)]
+        + [card(str(i), locationRestrictions=["India"]) for i in range(7, 19)]
+        + [card("19")]
+    )
 
     def respond(req):
         if req.url.path.endswith("/search"):
@@ -200,6 +273,7 @@ def test_interactive_call_limit_prioritizes_titles(engine):
         _, data = run(client, service, "live", REQUEST)
         assert data["stats"]["attempts"] == 13 and data["stats"]["received"] == 20
         assert data["stats"]["verified_now"] == 1
+        assert len(data["location_restricted_items"]) == 11
         assert "STATUS_LIMIT" in data["warnings"]
 
 

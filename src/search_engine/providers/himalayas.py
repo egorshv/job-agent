@@ -2,7 +2,7 @@
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -15,7 +15,9 @@ from search_engine.transport.http import Cursors, Fault, Http
 
 _API = "https://himalayas.app/jobs/api"
 _GUID = re.compile(r"https://himalayas\.app(/companies/[a-zA-Z0-9_-]+/jobs/[a-zA-Z0-9_-]+)")
-_FIELDS = frozenset({"source_url", "application_url", "attribution_url", "company_name"})
+FIELDS = frozenset(
+    {"source_url", "application_url", "attribution_url", "company_name", "location_requirements"}
+)
 _STATUS_TTL = timedelta(minutes=15)
 type Status = Literal["OPEN", "CLOSED", "UNKNOWN"]
 
@@ -34,7 +36,7 @@ class _Card:
     application: str
     updated: datetime
     expires: datetime
-    worldwide: bool
+    locations: tuple[str, ...] | None
 
     @classmethod
     def parse(cls, item) -> "_Card":
@@ -53,11 +55,15 @@ class _Card:
         normalize_title(title)
         if not company.isprintable():
             raise ValueError("INVALID_COMPANY")
-        locations = item.get("locationRestrictions", [])
-        if not isinstance(locations, list) or any(
-            not isinstance(v, str) or not v.strip() for v in locations
-        ):
-            raise ValueError("INVALID_LOCATIONS")
+        locations = None
+        if "locationRestrictions" in item:
+            values = item["locationRestrictions"]
+            if not isinstance(values, list) or any(
+                not isinstance(v, str) or not v.strip() or not v.isprintable() or len(v) > 256
+                for v in values
+            ):
+                raise ValueError("INVALID_LOCATIONS")
+            locations = tuple(dict.fromkeys(v.strip() for v in values))
         zones = item.get("timezoneRestrictions", [])
         if not isinstance(zones, list) or any(
             type(v) not in (int, float) or not math.isfinite(v) for v in zones
@@ -70,7 +76,7 @@ class _Card:
             link,
             _timestamp(item["pubDate"]),
             _timestamp(item["expiryDate"]),
-            item.get("locationRestrictions") == [],
+            locations,
         )
 
 
@@ -86,6 +92,7 @@ class Himalayas:
         verify_status: bool = True,
         worldwide: bool = False,
         max_checks: int | None = None,
+        include_locations: bool = True,
     ):
         if (http.route.provider_id, http.route.channel) != ("P12", "REST"):
             raise Fault("WRONG_ROUTE")
@@ -94,6 +101,7 @@ class Himalayas:
         if max_checks is not None and max_checks < 1:
             raise Fault("INVALID_CONFIG")
         self.worldwide, self.max_checks = worldwide, max_checks
+        self._fields = FIELDS if include_locations else FIELDS - {"location_requirements"}
         self.http, self._token = http, token
         self.max_pages, self.verify_status = max_pages, verify_status
 
@@ -101,7 +109,7 @@ class Himalayas:
         match = _GUID.fullmatch(guid)
         if not match:
             raise Fault("INVALID_GUID")
-        self.http.authorize(_FIELDS)
+        self.http.authorize(self._fields)
         reply = self.http.get(_API + match[1], token=self._token, accepted=(200, 404, 410))
         if reply.status == 410:
             return "CLOSED", None
@@ -141,7 +149,7 @@ class Himalayas:
                         params["worldwide"] = "true"
                 elif cursor is not None:
                     params["cursor"] = cursor
-                self.http.authorize(_FIELDS)
+                self.http.authorize(self._fields)
                 path = _API + "/search" if phrase is not None else _API
                 payload = self.http.get(path, params=params, token=self._token).json()
                 jobs = payload.get("jobs")
@@ -178,12 +186,13 @@ class Himalayas:
         pending = list(cards.values())
         skipped = checks = 0
         if self.max_checks is not None:
-            # Search also returns description hits. Prioritize exact title candidates
-            # under a small interactive budget. Final matching uses the verified title.
+            # Prefer title hits, then jobs without a known residence restriction.
+            # Final matching uses the verified card.
             terms = [normalize_title(term) for term in phrases if term]
             pending.sort(
                 key=lambda c: (
-                    not any(f" {term} " in f" {normalize_title(c.title)} " for term in terms)
+                    not any(f" {term} " in f" {normalize_title(c.title)} " for term in terms),
+                    bool(c.locations),
                 )
             )
         for card in pending:
@@ -197,13 +206,16 @@ class Himalayas:
                 checks += 1
                 status, current = self._status(card.guid)
                 if current:
+                    # An omitted detail field cannot lift an explicit search restriction.
+                    if current.locations is None and card.locations:
+                        current = replace(current, locations=card.locations)
                     card = current
             if status == "UNKNOWN":
                 warnings.append("STATUS_NOT_FOUND" if self.verify_status else "STATUS_UNVERIFIED")
             observations.append(self._map(card, status))
         if skipped:
             warnings.append("STATUS_LIMIT")
-        self.http.authorize(_FIELDS)
+        self.http.authorize(self._fields)
         return Batch(
             tuple(observations),
             received,
@@ -218,7 +230,7 @@ class Himalayas:
 
     def _map(self, card: _Card, status: Status) -> Observation:
         at = self.http.clock()
-        until = self.http.authorize(_FIELDS)
+        until = self.http.authorize(self._fields)
         if not until or until <= at:
             raise Fault("NO_STORAGE_WINDOW")
         if status == "CLOSED" or card.expires <= at:
@@ -236,9 +248,12 @@ class Himalayas:
                 link_permitted=False,
             )
         geo = (
-            (GeoEvidence(kind="WORLDWIDE", field="locationRestrictions"),) if card.worldwide else ()
+            (GeoEvidence(kind="WORLDWIDE", field="locationRestrictions"),)
+            if card.locations == ()
+            else ()
         )
         market = classify(geo)
+        locations = card.locations if "location_requirements" in self._fields else None
         retention = min(until, card.expires)
         freshness = calculate_freshness(
             FreshnessInput(
@@ -261,6 +276,8 @@ class Himalayas:
             job_title=card.title,
             job_market=market.markets,
             market_reason=market.reason,
+            eligible_scope="LIST" if card.locations else market.eligible_scope,
+            location_requirements=locations,
             job_status=status,
             collected_at=at,
             valid_until=freshness.valid_until,

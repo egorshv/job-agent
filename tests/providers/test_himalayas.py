@@ -119,10 +119,33 @@ def test_status_closed_expired_and_missing():
 def test_location_restrictions_are_not_hiring_country():
     omitted = card(GUID + "-missing")
     del omitted["locationRestrictions"]
-    jobs = [omitted, card(GUID + "-local", locationRestrictions=["Russia"]), card()]
+    jobs = [
+        omitted,
+        card(GUID + "-local", locationRestrictions=[" Russia ", "India", "Russia"]),
+        card(),
+    ]
     with transport([{"jobs": jobs}], []) as http:
         batch = Himalayas(http, verify_status=False).browse()
     assert [o.job_market for o in batch.observations] == [(), (), ("INTERNATIONAL",)]
+    assert [o.eligible_scope for o in batch.observations] == [None, "LIST", "WORLDWIDE"]
+    assert [o.location_requirements for o in batch.observations] == [None, ("Russia", "India"), ()]
+
+
+@pytest.mark.parametrize(
+    ("search", "detail", "expected"),
+    [([], ["India"], ("India",)), (["India"], [], ()), (["India"], None, ("India",))],
+)
+def test_verified_locations_take_precedence_without_losing_known_restrictions(
+    search, detail, expected
+):
+    current = card(locationRestrictions=detail)
+    if detail is None:
+        del current["locationRestrictions"]
+    replies = [{"jobs": [card(locationRestrictions=search)]}, {"job": current}]
+    with transport(replies, []) as http:
+        (row,) = Himalayas(http).browse().observations
+    assert row.location_requirements == expected
+    assert row.job_market == (() if expected else ("INTERNATIONAL",))
 
 
 def test_reject_unrecognized_types_and_never_fetch_wrong_application_links():
@@ -130,6 +153,8 @@ def test_reject_unrecognized_types_and_never_fetch_wrong_application_links():
         card(applicationLink=GUID),
         card(applicationLink="https://other.invalid/page?utm_source=api"),
         card(locationRestrictions=[{"name": "Brazil"}]),
+        card(locationRestrictions=[" "]),
+        card(locationRestrictions=["India\x00"]),
         card(timezoneRestrictions=["UTC"]),
         card(locationRestrictions=None),
         card(expiryDate=True),

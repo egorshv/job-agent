@@ -16,6 +16,7 @@ class LiveSearch(ScheduledRead):
                 verify_status=True,
                 worldwide=interactive and fetch_scope != "all_markets",
                 max_checks=12 if interactive else None,
+                include_locations=all("location_requirements" in g.fields for g in permits.grants),
             ).search(phrases)
 
         # Interactive status checks expire before the provider's four-hour search cache.

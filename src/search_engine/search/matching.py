@@ -74,7 +74,14 @@ def evaluate(query: Query, snapshot: Snapshot) -> Evaluation:
                 result = match_title(query, row.job_title)
                 titles[row.job_title] = result
             fresh_titles[row.job_id].add(result.normalized)
-            if query.market != "ALL" and query.market not in row.job_market:
+            if (
+                row.route.provider_id == "P12"
+                and row.eligible_scope == "LIST"
+                and result.reason == "MATCH"
+            ):
+                reason = "LOCATION_RESTRICTED"
+                included = result.included
+            elif query.market != "ALL" and query.market not in row.job_market:
                 reason = "OTHER_MARKET" if row.job_market else "MARKET_UNKNOWN"
             else:
                 included, excluded = result.included, result.excluded
