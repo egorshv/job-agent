@@ -69,9 +69,45 @@ def test_catalogue_agrees_with_inventory_and_never_activates_by_default():
 @pytest.mark.parametrize(
     "name,boards",
     [
-        ("greenhouse", {"cloudflare": "Cloudflare"}),
-        ("lever", {"zoox": "Zoox"}),
-        ("ashby", {"linear": "Linear"}),
+        (
+            "greenhouse",
+            {
+                "cloudflare": "Cloudflare",
+                "gitlab": "GitLab",
+                "grafanalabs": "Grafana Labs",
+                "discord": "Discord",
+                "canonical": "Canonical",
+                "figma": "Figma",
+                "anthropic": "Anthropic",
+                "reddit": "Reddit",
+            },
+        ),
+        (
+            "lever",
+            {
+                "zoox": "Zoox",
+                "palantir": "Palantir Technologies",
+                "binance": "Binance",
+                "jumpcloud": "JumpCloud",
+                "magnetforensics": "Magnet Forensics",
+                "finix": "Finix",
+                "matchgroup": "Match Group",
+                "osaro": "OSARO",
+            },
+        ),
+        (
+            "ashby",
+            {
+                "linear": "Linear",
+                "notion": "Notion",
+                "supabase": "Supabase",
+                "ramp": "Ramp",
+                "replit": "Replit",
+                "sentry": "Sentry",
+                "vanta": "Vanta",
+                "perplexity": "Perplexity",
+            },
+        ),
     ],
 )
 def test_board_templates_require_only_valid_employers(name, boards):
@@ -79,13 +115,16 @@ def test_board_templates_require_only_valid_employers(name, boards):
 
     root = Path(__file__).resolve().parents[2]
     raw = (root / "ops/examples" / f"{name}.json").read_text(encoding="utf-8")
-    assert json.loads(raw) == {"boards": boards}
-    assert CareerAccess.model_validate_json(raw).boards == boards
+    # BOARD_SKIPPED_N refers to the position in the file. Keep duplicate keys visible too.
+    expected_pairs = list(boards.items())
+    assert json.loads(raw, object_pairs_hook=list) == [("boards", expected_pairs)]
+    assert list(CareerAccess.model_validate_json(raw).boards.items()) == expected_pairs
     for extra in ({"basis": "old"}, {"approved_until": "2030-01-01T00:00:00Z"}, {"url": "x"}):
         with pytest.raises(ValueError):
             CareerAccess.model_validate_json(json.dumps({"boards": boards, **extra}))
     for invalid in (
         {},
+        {**boards, "ninth": "Ninth Employer"},
         {"a": "First", "A": "Second"},
         {"alpha": "   "},
         {"a%2fb": "Alpha"},
