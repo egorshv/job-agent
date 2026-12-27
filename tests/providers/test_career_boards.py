@@ -15,9 +15,7 @@ from search_engine.stand.sources import CareerAccess
 from search_engine.transport.http import Fault, Http, Reply
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
-ACCESS = CareerAccess(
-    boards={"Test-1": "Employer"}, approved_until=NOW + timedelta(days=1), basis="local fixture"
-)
+ACCESS = CareerAccess(boards={"Test-1": "Employer"})
 API = {
     "P16": "https://boards-api.greenhouse.io/v1/boards/Test-1/jobs",
     "P17": "https://api.lever.co/v0/postings/Test-1?mode=json&skip=0&limit=100",
@@ -129,13 +127,23 @@ def test_only_explicitly_listed_jobs_and_no_market_for_remote():
     visible = ASHBY | {"workplaceType": "Remote", "isRemote": True, "publishedAt": "2026-01-01"}
     hidden = ASHBY | {"isListed": False, "jobUrl": ASHBY["jobUrl"].replace("42", "43")}
     body = {"jobs": [visible, ASHBY | {"isListed": 1}, hidden]}
-    access = ACCESS.model_copy(update={"approved_until": NOW + timedelta(minutes=20)})
     with client("P18", lambda _: httpx.Response(200, json=body)) as http:
-        batch = read_boards(http, access, check_access=lambda: None)
+        batch = read_boards(http, ACCESS, check_access=lambda: None)
     (row,) = batch.observations
     assert row.work_format == "REMOTE" and not row.job_market and row.published_at is None
-    assert row.valid_until == row.retain_until == access.approved_until
     assert batch.invalid == 1 and batch.warnings == ("INVALID_CARD",)
+
+
+def test_board_retention_ends_with_policy_and_expired_policy_blocks_get():
+    with client("P18", lambda _: httpx.Response(200, json={"jobs": [ASHBY]})) as http:
+        deadline = http.authorize()
+        http.clock = lambda: deadline - timedelta(minutes=20)
+        (row,) = read_boards(http, ACCESS, check_access=lambda: None).observations
+        assert row.valid_until == row.retain_until == deadline
+        http.clock = lambda: deadline
+        with pytest.raises(Fault, match="POLICY_BLOCKED"):
+            read_boards(http, ACCESS, check_access=lambda: None)
+        assert len(http.attempts) == 1
 
 
 @pytest.mark.parametrize("hidden_first", [True, False])

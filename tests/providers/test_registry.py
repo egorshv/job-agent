@@ -66,26 +66,33 @@ def test_catalogue_agrees_with_inventory_and_never_activates_by_default():
     assert not policy.operations
 
 
-@pytest.mark.parametrize("name", ["greenhouse", "lever", "ashby"])
-def test_board_templates_require_approval_and_valid_employers(name):
+@pytest.mark.parametrize(
+    "name,boards",
+    [
+        ("greenhouse", {"cloudflare": "Cloudflare"}),
+        ("lever", {"zoox": "Zoox"}),
+        ("ashby", {"Linear": "Linear"}),
+    ],
+)
+def test_board_templates_require_only_valid_employers(name, boards):
     from search_engine.stand.sources import CareerAccess
 
     root = Path(__file__).resolve().parents[2]
     raw = (root / "ops/examples" / f"{name}.json").read_text(encoding="utf-8")
-    with pytest.raises(ValueError):
-        CareerAccess.model_validate_json(raw)
-    profile = json.loads(raw)
-    profile.update(basis="test approval", approved_until="2030-01-01T00:00:00Z")
-    approved = CareerAccess.model_validate_json(json.dumps(profile))
-    assert approved.boards == profile["boards"]
+    assert json.loads(raw) == {"boards": boards}
+    assert CareerAccess.model_validate_json(raw).boards == boards
+    for extra in ({"basis": "old"}, {"approved_until": "2030-01-01T00:00:00Z"}, {"url": "x"}):
+        with pytest.raises(ValueError):
+            CareerAccess.model_validate_json(json.dumps({"boards": boards, **extra}))
     for invalid in (
+        {},
         {"a": "First", "A": "Second"},
         {"alpha": "   "},
         {"a%2fb": "Alpha"},
         {"a": "https://example.org"},
     ):
         with pytest.raises(ValueError):
-            CareerAccess.model_validate_json(json.dumps(profile | {"boards": invalid}))
+            CareerAccess.model_validate_json(json.dumps({"boards": invalid}))
 
 
 def test_local_uses_only_search_permission_and_returns_all_synthetic_routes():

@@ -169,26 +169,24 @@ def _observation(route, slug, company, item, at, until):
     )
 
 
-def _page(http, access, slug, skip, check_access):
+def _page(http, slug, skip, check_access):
     provider = http.route.provider_id
     check_access()
     http.authorize(FIELDS)
-    if access.approved_until <= http.clock():
-        raise Fault("POLICY_BLOCKED")
     try:
         reply = http.get(_API[provider].format(slug=slug, skip=skip))
     finally:
         check_access()
     end = http.authorize(FIELDS)
     at = http.clock()
-    if not end or min(end, access.approved_until) <= at:
+    if not end or end <= at:
         raise Fault("NO_STORAGE_WINDOW")
     jobs = reply.json_array() if provider == "P17" else reply.json().get("jobs")
     if not isinstance(jobs, list) or (provider == "P17" and len(jobs) > 100):
         raise Fault("SCHEMA_ERROR")
     # Ashby can unlist a posting. Even an old snapshot must expire before a new poll.
     lifetime = BOARD_INTERVAL if provider == "P18" else FOUR_HOUR_FEED
-    return jobs, at, min(end, access.approved_until, at + lifetime)
+    return jobs, at, min(end, at + lifetime)
 
 
 def _hidden_ashby_keys(jobs, slug):
@@ -210,12 +208,12 @@ def _hidden_ashby_keys(jobs, slug):
     return hidden
 
 
-def _board(http, access, slug, company, check_access):
+def _board(http, slug, company, check_access):
     provider = http.route.provider_id
     rows = {}
     invalid = duplicates = 0
     for page in range(1, 4):
-        jobs, at, until = _page(http, access, slug, (page - 1) * 100, check_access)
+        jobs, at, until = _page(http, slug, (page - 1) * 100, check_access)
         hidden = _hidden_ashby_keys(jobs, slug) if provider == "P18" else set()
         for item in jobs:
             if not isinstance(item, dict):
@@ -252,7 +250,7 @@ def read_boards(http: Http, access, *, check_access) -> Batch:
     truncated = False
     for index, (slug, company) in enumerate(access.boards.items(), start=1):
         try:
-            rows, bad, repeated, count, limited = _board(http, access, slug, company, check_access)
+            rows, bad, repeated, count, limited = _board(http, slug, company, check_access)
         except Fault as exc:
             if exc.code not in _BOARD_ERRORS or exc.retry_after is not None:
                 raise
