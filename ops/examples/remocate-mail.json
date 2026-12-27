@@ -1,0 +1,9 @@
+{
+  "channel": "EMAIL",
+  "basis": "",
+  "approved_until": "",
+  "mailbox": "",
+  "sender": "",
+  "subscription_revision": "v1",
+  "verified_mail_filter": false
+}

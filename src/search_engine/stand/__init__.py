@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from search_engine.bootstrap import Problem
-from search_engine.domain.freshness import observation_status
+from search_engine.domain.freshness import WEEKLY_DIGEST, observation_status
 from search_engine.domain.title import match_title
 from search_engine.ports import InvalidQuery, SnapshotGone
 from search_engine.providers.local_jobs import valid_listing
@@ -25,7 +25,7 @@ from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P14", "TG"]
+type Source = Literal["P12", "P02", "P03", "P13", "P14", "TG"]
 
 
 class Search(BaseModel):
@@ -43,6 +43,8 @@ def view(service, mode, run_id, source="P12"):
     data = {"mode": mode, "id": str(run_id), "status": run.status, "warnings": run.warnings}
     if mode == "live":
         data["source"] = source
+        if source == "P13":
+            data["channel"] = service.ingestion.permits.route.channel
     if not run.report:
         return data
     report = run.report
@@ -65,6 +67,8 @@ def view(service, mode, run_id, source="P12"):
         },
         providers={p: state for p, state in report["outcomes"].items() if state != "skipped"},
     )
+    if data.get("channel") == "EMAIL":
+        data["stats"]["window_days"] = WEEKLY_DIGEST.days
     if run.status not in ("COMPLETED", "PARTIAL"):
         return data
     if mode == "live" and report["received"] and report["received"] == report["invalid"]:
@@ -105,6 +109,12 @@ def view(service, mode, run_id, source="P12"):
                 checked_at=row.published_at if source == "TG" else row.collected_at,
                 valid_until=row.valid_until.astimezone(UTC),
             )
+            if source == "P13":
+                item.update(
+                    work_format=row.work_format,
+                    relocation_required=row.relocation_required,
+                    job_location=row.job_location,
+                )
         return item
 
     items = [
@@ -118,7 +128,7 @@ def view(service, mode, run_id, source="P12"):
     ]
     if len(items) != report["unique"]:
         raise SnapshotGone
-    if mode == "live" and source == "TG":
+    if mode == "live" and LIVE[source].selectable_market:
         # The market gate runs before title filtering. Only show matching posts
         # separately, without assigning a country or changing the search report.
         unknown = []
@@ -243,7 +253,7 @@ def create_app(runtime=start):
                 or body.private_read != (source != "P12")
                 or len(body.sources) != 1
                 or source not in LIVE
-                or (source != "TG" and body.market != LIVE[source].market)
+                or (not LIVE[source].selectable_market and body.market != LIVE[source].market)
             ):
                 raise Problem(422, "PUBLIC_SCOPE")
             if len(body.title_keywords) > 3:

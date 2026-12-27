@@ -118,6 +118,9 @@ class Observation(Record):
     source_url: str | None = None
     attribution_url: str | None = None
     company_name: str | None = None
+    work_format: Literal["REMOTE", "HYBRID", "ONSITE"] | None = None
+    relocation_required: bool | None = None
+    job_location: str | None = None
     application_url: str | None = None
     job_description: str | None = None
     priority: int = 1  # lower is more authoritative
@@ -126,7 +129,16 @@ class Observation(Record):
 
 
 OPTIONAL_FIELDS = frozenset(
-    {"source_url", "company_name", "job_description", "application_url", "attribution_url"}
+    {
+        "source_url",
+        "company_name",
+        "job_description",
+        "application_url",
+        "attribution_url",
+        "work_format",
+        "relocation_required",
+        "job_location",
+    }
 )
 
 

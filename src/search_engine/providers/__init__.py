@@ -147,6 +147,8 @@ class Registry:
         if (route.provider_id, route.channel) not in {
             ("P14", "XML"),
             ("P03", "EMAIL"),
+            ("P13", "HTML"),
+            ("P13", "EMAIL"),
             ("TG", "HTML"),
         }:
             return cls.authorized(route)

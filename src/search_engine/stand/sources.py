@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -12,6 +13,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    TypeAdapter,
     field_validator,
     model_validator,
 )
@@ -31,6 +33,7 @@ class Pilot:
     market: Market
     terms: tuple[str, ...]
     info: str
+    selectable_market: bool = False
 
 
 LIVE = {
@@ -55,12 +58,21 @@ LIVE = {
         ("Python", "разработчик", "программист"),
         "Поиск по письмам автопоиска HH за последние 48 часов в метке jobs/hh. Фразы остаются на компьютере и не меняют подписку. Открытость вакансий не проверяется.",
     ),
+    "P13": Pilot(
+        "remocate",
+        "Remocate",
+        "INTERNATIONAL",
+        ("Engineer", "Developer", "Python"),
+        "Каталог или еженедельный дайджест по настройкам remocate.json. Фразы остаются на компьютере.",
+        selectable_market=True,
+    ),
     "TG": Pilot(
         "telegram",
         "Telegram",
         "RU",
         ("Python", "разработчик", "программист"),
         "Публичные каналы за последние 48 часов. Поиск по заголовкам выполняется локально. Выберите рынок найма. Ссылка ведёт на публикацию в Telegram.",
+        selectable_market=True,
     ),
 }
 
@@ -75,9 +87,6 @@ class SourceSettings(BaseModel):
 class ApprovedAccess(SourceSettings):
     approved_until: AwareDatetime
     basis: str = Field(min_length=1, max_length=250, pattern=r"\S", repr=False)
-    # Only when the upstream contract / notification filter guarantees the hiring
-    # territory of each posting, independently of the applicant's residence.
-    verified_ru_hiring_scope: bool = False
 
     @model_validator(mode="after")
     def validate_basis(self):
@@ -109,6 +118,7 @@ class TelegramAccess(SourceSettings):
 
 
 class FeedAccess(ApprovedAccess):
+    verified_ru_hiring_scope: bool = False
     verified_full_snapshot: bool
     feed_url: SecretStr
     interval_hours: int = Field(ge=4, le=24)
@@ -137,6 +147,7 @@ class FeedAccess(ApprovedAccess):
 
 
 class MailAccess(ApprovedAccess):
+    verified_ru_hiring_scope: bool = False
     mailbox: str = Field(repr=False, max_length=254, pattern=r"^[^\s@]+@[^\s@]+$")
     sender: str = Field(
         repr=False, max_length=254, pattern=r"^[a-zA-Z0-9._+-]+@(?:[a-z0-9-]+\.)*hh\.ru$"
@@ -149,6 +160,37 @@ class MailAccess(ApprovedAccess):
         if not self.verified_mail_filter or not self.verified_ru_hiring_scope:
             raise ValueError("Verified sender and RU hiring scope required")
         return self
+
+
+class RemocateCatalog(ApprovedAccess):
+    channel: Literal["HTML"]
+    category: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    max_pages: int = Field(default=2, ge=1, le=5)
+
+
+class RemocateMail(ApprovedAccess):
+    channel: Literal["EMAIL"]
+    mailbox: str = Field(repr=False, max_length=254, pattern=r"^[^\s@]+@[^\s@]+$")
+    sender: str = Field(
+        repr=False, max_length=254, pattern=r"^[a-zA-Z0-9._+-]+@(?:[a-z0-9-]+\.)*remocate\.app$"
+    )
+    subscription_revision: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    verified_mail_filter: bool
+
+    @field_validator("verified_mail_filter")
+    @classmethod
+    def validate_filter(cls, value):
+        if not value:
+            raise ValueError("Verified sender required")
+        return value
+
+
+_CONFIGS = {
+    "P14": TypeAdapter(FeedAccess),
+    "P03": TypeAdapter(MailAccess),
+    "P13": TypeAdapter(RemocateCatalog | RemocateMail),
+    "TG": TypeAdapter(TelegramAccess),
+}
 
 
 def token():
@@ -166,8 +208,7 @@ def configured(pid):
         return None
     try:
         raw = (ACCESS / (LIVE[pid].key + ".json")).read_bytes()
-        cls = {"P14": FeedAccess, "P03": MailAccess, "TG": TelegramAccess}[pid]
-        access = cls.model_validate_json(raw)
+        access = _CONFIGS[pid].validate_json(raw)
     except FileNotFoundError:
         raise Fault("CONFIG_REQUIRED") from None
     except (OSError, ValueError):
@@ -191,11 +232,20 @@ def readiness(services, pid):
             return "RESTART_REQUIRED"
         if service.ingestion.permits.grants[0].end <= now():
             return "RESTART_REQUIRED"
-        if pid == "P03":
+        if isinstance(access, (MailAccess, RemocateMail)):
             token()
     except Fault as exc:
         return exc.code
     return None
+
+
+def _info(services, pid, spec):
+    service = services.get(service_key(pid))
+    if pid == "P13" and service:
+        if service.ingestion.permits.route.channel == "EMAIL":
+            return "Еженедельный дайджест Remocate за 7 дней из метки jobs/remocate в Gmail. Поиск по заголовкам выполняется локально."
+        return "Каталог Remocate. Поиск по заголовкам выполняется локально. Удалённая работа сама по себе не определяет рынок найма."
+    return spec.info
 
 
 def describe(services):
@@ -204,7 +254,8 @@ def describe(services):
             "name": spec.name,
             "market": spec.market,
             "title_keywords": spec.terms,
-            "info": spec.info,
+            "info": _info(services, pid, spec),
+            "selectable_market": spec.selectable_market,
             "config_file": spec.key + ".json" if pid != "P12" else None,
             "issue": readiness(services, pid),
             "minutes": int(services[service_key(pid)].ingestion.interval.total_seconds() / 60)

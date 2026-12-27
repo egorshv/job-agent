@@ -23,15 +23,18 @@ const errors = {
   RESTART_REQUIRED:'Настройки изменились. Выполните docker compose restart app и обновите страницу.',
   ACCESS_EXPIRED:'Срок разрешения истёк. Проверьте условия источника.',
   GMAIL_TOKEN_REQUIRED:'Требуется действующий токен Gmail с правом gmail.readonly в файле gmail.token.',
-  LABEL_UNAVAILABLE:'Проверьте наличие метки jobs/hh в выделенном ящике Gmail.',
+  LABEL_UNAVAILABLE:'Проверьте метку выбранного источника в выделенном ящике Gmail.',
   MAILBOX_MISMATCH:'Токен выдан другому ящику. Выберите выделенный ящик для автопоиска.',
-  TEMPLATE_DRIFT:'Письмо не содержит распознаваемых карточек HH с прямыми ссылками. Синхронизация остановлена.',
+  TEMPLATE_DRIFT:'В письме не распознаны карточки вакансий с прямыми ссылками. Синхронизация остановлена.',
   MAIL_SKIPPED:'Пропущены письма с неподтверждённым отправителем, другой меткой или датой вне окна.',
-  NO_NEW_MAIL:'Нет новых подходящих писем в jobs/hh за последние 48 часов.',
+  NO_NEW_MAIL:'Нет новых подходящих писем в выбранной метке за период поиска.',
+  REMOCATE_FORMAT:'В каталоге Remocate не распознаны карточки вакансий. Проверьте категорию и формат страницы.',
+  REMOCATE_PAGINATION:'Страницы Remocate повторяются или ссылка на следующую страницу изменилась. Загрузка остановлена.',
+  REMOCATE_PAGE_LIMIT:'В каталоге есть ещё вакансии. Достигнут лимит страниц из remocate.json.',
   TELEGRAM_FORMAT:'Не удалось разобрать страницу Telegram. Проверьте название канала и доступность публичного предпросмотра.',
   NO_RECENT_POSTS:'На просмотренных страницах нет распознанных вакансий за последние 48 часов.',
   DIGEST_LINK_ONLY:'Письмо содержит ссылку на подборку без карточек вакансий.',
-  HISTORY_RECOVERED:'История Gmail истекла. Повторно проверены письма за последние 48 часов.',
+  HISTORY_RECOVERED:'История Gmail истекла. Повторно проверены письма за период поиска.',
   NOT_MODIFIED:'XML с прошлого запроса не изменился. Срок свежести сохранён.',
   FEED_SCHEMA:'Проверьте структуру XML, ссылки и уникальность идентификаторов вакансий.',
   INVALID_XML:'Не удалось прочитать XML. Проверьте целостность файла и кодировку.',
@@ -122,7 +125,7 @@ function configure(key) {
   const example = live ? selected() : settings.cases[key];
   $('preset').value = key;
   form.elements.market.value = example.market;
-  for (const radio of form.elements.market) radio.disabled = live && $('provider').value !== 'TG' && radio.value !== example.market;
+  for (const radio of form.elements.market) radio.disabled = live && !example.selectable_market && radio.value !== example.market;
   words.include = [...example.title_keywords];
   words.exclude = [...(example.exclude_keywords || [])];
   for (const id of Object.keys(words)) {
@@ -217,7 +220,7 @@ function link(title,url) {
   a.append(icon('external'));
   return a;
 }
-function job(item,market) {
+function job(item,market,route) {
   const container = el('details','panel');
   const summary = el('summary','job');
   const title = el('div','title');
@@ -225,7 +228,10 @@ function job(item,market) {
   const telegram = live && item.sources[0] === 'TG';
   const channel = telegram ? '@'+item.attribution.split('/').pop() : '';
   meta.append(el('span',null,item.company || 'Компания не указана'));
-  if (market) meta.append(el('span',null,market==='RU'?'Россия':live && !telegram?'Worldwide':'Международный'));
+  if (market) meta.append(el('span',null,market==='RU'?'Россия':live && item.sources[0]==='P12'?'Worldwide':'Международный'));
+  if (item.work_format === 'REMOTE') meta.append(el('span',null,'Удалённо'));
+  if (item.relocation_required) meta.append(el('span',null,'Переезд'));
+  if (item.job_location) meta.append(el('span',null,item.job_location));
   const tags = el('div','tags');
   for (const term of item.matched) {
     const tag = el('span','tag');
@@ -241,7 +247,8 @@ function job(item,market) {
   if (item.conflict) extra.append(pair('Варианты названия',item.titles.join(' / ')));
   container.append(summary,extra);
   if (live) {
-    const dateLabel = {TG:'Опубликовано',P03:'Письмо получено',P14:'Выгрузка создана'};
+    const dateLabel = {TG:'Опубликовано',P03:'Письмо получено',P14:'Выгрузка создана',
+      P13:route==='EMAIL'?'Письмо получено':'В каталоге на'};
     extra.append(pair(dateLabel[item.sources[0]] || 'Проверено',new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
     links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),
@@ -275,6 +282,7 @@ function render(result, path, token) {
     pair('Исключения',result.request.exclude_keywords.join(', ') || '—'));
   if (live) audit.append(pair('Запросов к источнику',s.attempts),pair('Получено от источника',s.received),
     pair('Не принято при загрузке',s.invalid),pair('Получено в этом поиске',s.verified_now));
+  if (s.window_days) audit.append(pair('Период дайджеста',s.window_days+' дней'));
   for (const [code,label] of Object.entries(reasons)) audit.append(pair(label,s.reasons[code]));
   const states = {success:'Готово',degraded:'Частично',failed:'Ошибка'};
   for (const [id,state] of Object.entries(result.providers)) audit.append(pair(providerName(id),states[state]));
@@ -302,13 +310,13 @@ function render(result, path, token) {
   }
   $('notice').hidden = !notices.length;
   $('notice').textContent = notices.join(' ');
-  $('cards').replaceChildren(...result.items.map(i=>job(i,result.request.market)));
+  $('cards').replaceChildren(...result.items.map(i=>job(i,result.request.market,result.channel)));
   if (!s.unique) $('cards').append(el('div','panel empty',unknown.length
     ? 'Для выбранного рынка совпадений нет.'
     : 'Совпадений нет. Попробуйте сократить фразу или убрать часть исключений.'));
   $('unknownMarket').hidden = !unknown.length;
   $('unknownTotal').textContent = unknown.length;
-  $('unknownCards').replaceChildren(...unknown.map(i=>job(i,null)));
+  $('unknownCards').replaceChildren(...unknown.map(i=>job(i,null,result.channel)));
   $('save').onclick = null;
   if ($('save').hidden) return;
   $('save').onclick = async () => {

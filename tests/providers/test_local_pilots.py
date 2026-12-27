@@ -94,3 +94,11 @@ def test_local_oauth(tmp_path, monkeypatch):
     (tmp_path / "hh.json").write_text(json.dumps(settings | {"verified_mail_filter": False}))
     with pytest.raises(ValueError):
         oauth.run(client, tmp_path)
+    (tmp_path / "remocate.json").write_text(json.dumps(settings | {"channel": "HTML"}))
+    with pytest.raises(ValueError):
+        oauth.run(client, tmp_path, "remocate")
+    settings.pop("verified_ru_hiring_scope")
+    settings.update(channel="EMAIL", sender="alerts@remocate.app", subscription_revision="v1")
+    (tmp_path / "remocate.json").write_text(json.dumps(settings))
+    oauth.run(client, tmp_path, "remocate")
+    assert target.read_text() == "temporary"

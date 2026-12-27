@@ -36,6 +36,8 @@ def configure(tmp_path, pid, **changes):
         )
     elif pid == "TG":
         data.update(channels=["@Job_Python", "geekjobs"])
+    elif pid == "P13" and changes.get("channel", "HTML") == "HTML":
+        data.update(channel="HTML", category="development", max_pages=2)
     else:
         data.update(
             mailbox="owner@example.org",
@@ -44,6 +46,9 @@ def configure(tmp_path, pid, **changes):
             verified_mail_filter=True,
             verified_ru_hiring_scope=True,
         )
+        if pid == "P13":
+            data.pop("verified_ru_hiring_scope")
+            data.update(sender="news@remocate.app")
         (tmp_path / "gmail.token").write_text("private-value")
     path = tmp_path / (sources.LIVE[pid].key + ".json")
     path.write_text(json.dumps(data | changes))
@@ -102,29 +107,28 @@ def pilot(engine, pid, responder, monkeypatch):
         yield search
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "TG"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG"])
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        assert set(settings) == {"P12", "P14", "P03", "TG"}
+        assert set(settings) == {"P12", "P14", "P03", "P13", "TG"}
         assert settings[pid]["issue"] == "CONFIG_REQUIRED"
         path = "/api/live/runs"
         assert client.post(path, json=body(pid) | {"public_read": True}).status_code == 422
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_REQUIRED"
-        changes = (
-            {"feed_url": "https://remote-job.ru.example.com/feed"}
-            if pid == "P14"
-            else {"channels": ["job_python/1"]}
-            if pid == "TG"
-            else {"verified_mail_filter": False}
-        )
+        changes = {
+            "P14": {"feed_url": "https://remote-job.ru.example.com/feed"},
+            "TG": {"channels": ["job_python/1"]},
+            "P13": {"category": "../jobs"},
+            "P03": {"verified_mail_filter": False},
+        }[pid]
         configure(access, pid, **changes)
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
         configure(access, pid)
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13"])
 def test_feed_and_mail_still_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
@@ -216,7 +220,9 @@ def test_invalid_feed_never_published(engine, access, monkeypatch, case):
 
 
 class Mail:
-    def __init__(self):
+    def __init__(self, domain="hh.ru", label="jobs/hh"):
+        self.domain = domain
+        self.label = label
         self.history = []
         self.calls = []
         self.address = "owner@example.org"
@@ -234,9 +240,11 @@ class Mail:
         if path == "profile":
             payload = {"emailAddress": self.address, "historyId": "10"}
         elif path == "labels":
-            payload = {"labels": [{"name": "jobs/hh", "id": "L"}]}
+            payload = {"labels": [{"name": self.label, "id": "L"}]}
         elif path == "messages":
-            assert params["labelIds"] == "L" and params["q"].startswith("from:news@hh.ru after:")
+            assert params["labelIds"] == "L" and params["q"].startswith(
+                f"from:news@{self.domain} after:"
+            )
             payload = {"messages": [{"id": "mail-id"}]}
         elif path == "history":
             self.history.append(params["startHistoryId"])
@@ -244,10 +252,10 @@ class Mail:
         else:
             assert path == "messages/mail-id"
             headers = [
-                {"name": "From", "value": "HH <news@hh.ru>"},
+                {"name": "From", "value": f"Sender <news@{self.domain}>"},
                 {
                     "name": "Authentication-Results",
-                    "value": f"mx.google.com; dmarc={self.auth} (p=REJECT) header.from=hh.ru",
+                    "value": f"mx.google.com; dmarc={self.auth} (p=REJECT) header.from={self.domain}",
                 },
             ]
             part = {"headers": headers}
@@ -536,3 +544,194 @@ def test_telegram_access_withdrawn_mid_poll_discards_batch(engine, access, monke
         with engine.connect() as conn:
             assert not conn.scalar(sa.select(t.observation.c.observation_id))
             assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+
+
+def test_remocate_catalog_pages_cache_and_markets(engine, access, monkeypatch):
+    configure(access, "P13")
+    calls = []
+    common = """<a href="/jobs/python-engineer?utm_campaign=private-value">
+        <h2>Python Engineer</h2><p>Acme</p><span>Remote</span><span>🌎 World</span></a>"""
+    first = (
+        common
+        + """
+        <a href="/jobs/dev"><h2>Python Developer</h2><p>Example</p><span>Remote</span></a>
+        <a href="/jobs/other"><h2>Java Developer</h2><p>Python</p><span>Remote</span></a>
+        <a href="/job-categories/development?page=2" rel="next">Next</a>"""
+    )
+    second = (
+        common
+        + """
+        <article><h2><a href="/jobs/relocate">Python Developer</a></h2>
+        <p>Orbit</p><span>Relocation Poland</span></article>
+        <a href="/jobs/ru"><h2>Python Engineer</h2><span>Relocation Russia</span></a>
+        <a href="?page=3">Next</a>"""
+    )
+
+    def respond(request):
+        assert request.method == "GET" and request.url.host == "www.remocate.app"
+        assert not {"cookie", "authorization"} & request.headers.keys()
+        calls.append(request.url.raw_path)
+        return httpx.Response(200, html=first if len(calls) == 1 else second)
+
+    with pilot(engine, "P13", respond, monkeypatch) as search:
+        assert not calls
+        result = check.check(True, "P13", ["Python"])
+        assert result["ok"] and result["channel"] == "HTML"
+        assert result["received"] == 6 and result["verified_now"] == 2
+        assert result["unknown_market_matches"] == 1
+        assert {"REMOCATE_PAGE_LIMIT", "TRUNCATED"} <= set(result["warnings"])
+        assert calls == [b"/job-categories/development", b"/job-categories/development?page=2"]
+        cached = search()
+        assert cached["stats"]["attempts"] == 0
+        assert cached["items"][0]["job_location"] == "Russia"
+        assert cached["unknown_market_items"][0]["job_location"] is None
+        path = check.api("live/runs", body("P13") | {"market": "INTERNATIONAL"})["path"]
+        items = {i["company"]: i for i in check.api(path)["items"]}
+        assert items["Acme"]["url"] == "https://www.remocate.app/jobs/python-engineer"
+        assert items["Acme"]["work_format"] == "REMOTE"
+        assert items["Orbit"]["relocation_required"] is True
+        assert items["Orbit"]["job_location"] == "Poland"
+        assert items["Orbit"]["work_format"] is None and len(calls) == 2
+        with engine.connect() as conn:
+            assert json.loads(conn.scalar(sa.select(t.checkpoint.c.cursor))) == {
+                "pages": [1, 2],
+                "max_pages": 2,
+                "more": True,
+            }
+            assert "private-value" not in str(conn.scalars(sa.select(t.observation.c.body)).all())
+
+
+@pytest.mark.parametrize("failure", ["format", "withdrawn", "cycle", "offsite"])
+def test_remocate_catalog_failure_discards_poll(engine, access, monkeypatch, failure):
+    path = configure(access, "P13")
+    calls = []
+    first = '<a href="/jobs/python"><h2>Python Developer</h2></a>'
+
+    def respond(request):
+        calls.append(request.url.raw_path)
+        if failure == "withdrawn":
+            path.unlink()
+        if len(calls) == 1:
+            url = "https://example.org/?page=2" if failure == "offsite" else "?page=2"
+            return httpx.Response(200, html=first + f'<a href="{url}">Next</a>')
+        return httpx.Response(200, html=first if failure == "cycle" else "<p>Login</p>")
+
+    with pilot(engine, "P13", respond, monkeypatch) as search:
+        if failure == "withdrawn":
+            check.api("live/runs", body("P13"))
+        else:
+            result = search()
+            assert result["status"] == "FAILED"
+            expected = "REMOCATE_FORMAT" if failure == "format" else "REMOCATE_PAGINATION"
+            assert expected in result["warnings"]
+        assert len(calls) == (1 if failure in {"withdrawn", "offsite"} else 2)
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
+            assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+
+
+def test_remocate_weekly_mail_window_checkpoint_and_isolation(engine, access, monkeypatch):
+    configure(access, "P13", channel="EMAIL")
+    responder = Mail("remocate.app", "jobs/remocate")
+    responder.received = now() - timedelta(days=6, hours=23)
+    responder.html = """
+        <a href="https://www.remocate.app/jobs/dev?utm_source=private-value">
+        <h2>Python Developer</h2><span>Remote Worldwide</span></a>
+        <a href="https://hh.ru/vacancy/123">Python Developer</a>
+        <a href="https://www.remocate.app/jobs/unknown">Python Lead</a>
+        <img src="https://example.org/private-value">"""
+    with pilot(engine, "P13", responder, monkeypatch) as search:
+        result = check.check(True, "P13", ["Python"])
+        assert result["ok"] and result["channel"] == "EMAIL" and result["window_days"] == 7
+        assert result["unique"] == 1 and result["unknown_market_matches"] == 1
+        due(engine)
+        cached = search()
+        assert responder.history == ["10", "20"]
+        assert "NO_NEW_MAIL" in cached["warnings"]
+        assert not cached["items"]
+        (unknown,) = cached["unknown_market_items"]
+        assert unknown["url"] == "https://www.remocate.app/jobs/unknown"
+        stamp = datetime.fromisoformat(unknown["checked_at"])
+        assert datetime.fromisoformat(unknown["valid_until"]) == stamp + timedelta(days=7)
+        with engine.connect() as conn:
+            saved = str(conn.scalars(sa.select(t.observation.c.body)).all())
+            assert not any(key in saved for key in ("mail-id", "private-value", "hh.ru"))
+
+
+@pytest.mark.parametrize("code", ["MAIL_SKIPPED", "LABEL_UNAVAILABLE", "TEMPLATE_DRIFT"])
+def test_remocate_mail_validates_label_window_and_template(engine, access, monkeypatch, code):
+    configure(access, "P13", channel="EMAIL")
+    responder = Mail("remocate.app", "jobs/hh" if code == "LABEL_UNAVAILABLE" else "jobs/remocate")
+    if code == "MAIL_SKIPPED":
+        responder.received -= timedelta(days=7)
+    with pilot(engine, "P13", responder, monkeypatch) as search:
+        result = search()
+        assert code in result["warnings"] and not result.get("items")
+        if code != "TEMPLATE_DRIFT":
+            assert ("messages/mail-id", "full") not in responder.calls
+        else:
+            with engine.connect() as conn:
+                assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+
+
+def test_remocate_channel_switch_invalidates_queued_access(engine, access):
+    configure(access, "P13")
+    service = live_service(
+        engine, provider="P13", transport=httpx.MockTransport(lambda _: pytest.fail())
+    )
+    with ui({"live_p13": service}) as client:
+        path = "/api/" + client.post("/api/live/runs", json=body("P13")).json()["path"]
+        configure(access, "P13", channel="EMAIL")
+        assert service.work_once()
+        assert client.get(path).json()["code"] == "RESTART_REQUIRED"
+    mail = live_service(
+        engine, provider="P13", transport=httpx.MockTransport(lambda _: pytest.fail())
+    )
+    (access / "gmail.token").unlink()
+    with ui({"live_p13": mail}) as client:
+        assert (
+            client.post("/api/live/runs", json=body("P13")).json()["code"] == "GMAIL_TOKEN_REQUIRED"
+        )
+
+
+def test_remocate_token_revoked_before_message_body(engine, access, monkeypatch):
+    configure(access, "P13", channel="EMAIL")
+    responder = Mail("remocate.app", "jobs/remocate")
+
+    def withdraw(request):
+        reply = responder(request)
+        if request.url.params.get("format") == "metadata":
+            (access / "gmail.token").unlink()
+        return reply
+
+    with pilot(engine, "P13", withdraw, monkeypatch):
+        check.api("live/runs", body("P13"))
+        assert responder.calls[-1] == ("messages/mail-id", "metadata")
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
+
+
+def test_remocate_failed_refresh_keeps_previous_catalog(engine, access, monkeypatch):
+    configure(access, "P13")
+    pages = iter(
+        [
+            '<a href="/jobs/first"><h2>Python Developer</h2><span>Relocation Russia</span></a>',
+            (
+                '<a href="/jobs/second"><h2>Python Developer</h2><span>Relocation Russia</span></a>'
+                '<a href="?page=2">Next</a>'
+            ),
+            "<html>Unavailable</html>",
+        ]
+    )
+    with pilot(
+        engine, "P13", lambda _: httpx.Response(200, html=next(pages)), monkeypatch
+    ) as search:
+        first = search()
+        assert len(first["items"]) == 1
+        due(engine)
+        result = search()
+        assert result["items"] == first["items"] and result["stats"]["verified_now"] == 0
+        assert "REMOCATE_FORMAT" in result["warnings"]
+        with engine.connect() as conn:
+            assert conn.scalar(sa.select(t.checkpoint.c.revision)) == 1

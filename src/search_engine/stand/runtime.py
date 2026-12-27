@@ -20,11 +20,15 @@ from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
 from search_engine.providers.local_jobs import read_feed, read_mail
+from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
+from search_engine.providers.remocate import read_catalog
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, read_telegram
 from search_engine.stand.sources import (
     LIVE,
     FeedAccess,
     MailAccess,
+    RemocateCatalog,
+    RemocateMail,
     TelegramAccess,
     configured,
     service_key,
@@ -107,12 +111,19 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         (provider == "P12" and access is None)
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
+        or (provider == "P13" and isinstance(access, (RemocateCatalog, RemocateMail)))
         or (provider == "TG" and isinstance(access, TelegramAccess))
     ):
         raise Fault("CONFIG_INVALID")
+    if provider == "P13":
+        channel = access.channel
+    elif provider == "TG":
+        channel = "HTML"
+    else:
+        channel = ROUTES[provider].channel
     route = Route(
         provider_id=provider,
-        channel="HTML" if provider == "TG" else ROUTES[provider].channel,
+        channel=channel,
         policy_revision=access.revision() if access else "local-public-v1",
     )
     end = at + timedelta(days=1)
@@ -123,6 +134,11 @@ def live_service(db, *, provider="P12", transport=None, access=None):
     else:
         basis = access.basis
         end = min(end, access.approved_until)
+    fields = (
+        REMOCATE_FIELDS
+        if provider == "P13"
+        else {"source_url", "company_name", "application_url", "attribution_url"}
+    )
     grants = tuple(
         Grant(
             owner="live",
@@ -135,8 +151,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             verdict="ALLOW",
             start=at,
             end=end,
-            fields=BASE_FIELDS
-            | {"source_url", "company_name", "application_url", "attribution_url"},
+            fields=BASE_FIELDS | fields,
         )
         for op in ("fetch", "process", "store", "search")
     )
@@ -152,8 +167,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         elif provider == "TG":
             limits = LocalLimits(route, grants, TELEGRAM_PER_MINUTE, 600)
             interval = timedelta(minutes=access.interval_minutes)
+        elif isinstance(access, RemocateCatalog):
+            limits = LocalLimits(route, grants, access.max_pages, 2 * access.max_pages)
+            interval = timedelta(hours=12)
         else:
-            limits = LocalLimits(route, grants, 5000, 60000)
+            # Reserve at most 6,000 Gmail units/minute across the two isolated readers.
+            limits = LocalLimits(route, grants, 1000 if provider == "P13" else 5000, 60000)
             interval = timedelta(minutes=15)
 
         def check_access():
@@ -167,7 +186,16 @@ def live_service(db, *, provider="P12", transport=None, access=None):
                 return read_feed(http, cursor, access)
             if provider == "TG":
                 return read_telegram(http, cursor, access, check_access=check_access)
-            return read_mail(http, cursor, access, token())
+            if isinstance(access, RemocateCatalog):
+                return read_catalog(http, access, check_access=check_access)
+            credential = token()
+
+            def check_mail_access():
+                check_access()
+                if token() != credential:
+                    raise Fault("GMAIL_TOKEN_REQUIRED")
+
+            return read_mail(http, cursor, access, credential, check_access=check_mail_access)
 
         ingestion = ScheduledRead(
             db,

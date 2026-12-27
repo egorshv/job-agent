@@ -100,10 +100,22 @@ def obtain(client):
     return data["access_token"]
 
 
-def run(client_path, folder):
-    settings = json.loads((folder / "hh.json").read_bytes())
+def run(client_path, folder, source="hh"):
+    if source not in {"hh", "remocate"}:
+        raise ValueError
+    settings = json.loads((folder / (source + ".json")).read_bytes())
     if (
-        settings["verified_ru_hiring_scope"] is not True
+        (source == "hh" and settings["verified_ru_hiring_scope"] is not True)
+        or (
+            source == "remocate"
+            and (
+                settings.get("channel") != "EMAIL"
+                or not re.fullmatch(
+                    r"[a-zA-Z0-9._+-]+@(?:[a-z0-9-]+\.)*remocate\.app", settings["sender"]
+                )
+                or not settings["subscription_revision"]
+            )
+        )
         or settings["verified_mail_filter"] is not True
         or not settings["basis"].strip()
         or settings["basis"].strip() == "synthetic-v1"
@@ -121,14 +133,15 @@ def run(client_path, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", choices=("hh", "remocate"), default="hh")
     parser.add_argument(
         "client", type=Path, help="Google Desktop app client JSON outside this repository"
     )
     args = parser.parse_args()
     try:
-        run(args.client, Path(os.getenv("SEARCH_ACCESS_DIR", ".search-access")))
+        run(args.client, Path(os.getenv("SEARCH_ACCESS_DIR", ".search-access")), args.source)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, webbrowser.Error):
         raise SystemExit(
-            "Токен не получен. Проверьте hh.json, OAuth-клиент и разрешение gmail.readonly."
+            f"Токен не получен. Проверьте {args.source}.json, OAuth-клиент и разрешение gmail.readonly."
         ) from None
     print("Токен записан в gmail.token. При истечении срока повторите команду.")

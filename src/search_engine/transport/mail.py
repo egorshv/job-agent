@@ -10,6 +10,7 @@ from email.message import EmailMessage
 from .http import Cursors, Fault, Http
 
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me/"
+_LABELS = {"P03": "jobs/hh", "P13": "jobs/remocate"}
 
 
 def _items(obj, key):
@@ -117,6 +118,20 @@ class MailBatch[T]:
     skipped: int = 0
 
 
+def text_links(text):
+    previous = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        match = re.search(r"https?://[^\s<>]+", line)
+        if match:
+            yield match[0], line[: match.start()].strip(" :–—-") or previous
+            previous = ""
+        else:
+            previous = line
+
+
 class Gmail:
     def __init__(
         self,
@@ -128,20 +143,24 @@ class Gmail:
         profile_units: int,
         label_units: int,
         max_pages: int = 10,
+        check_access: Callable[[], None] | None = None,
     ):
-        if (http.route.provider_id, http.route.channel) != ("P03", "EMAIL"):
+        if http.route.channel != "EMAIL" or http.route.provider_id not in _LABELS:
             raise Fault("WRONG_ROUTE")
         if (
             not token
             or not sender
-            or label != "jobs/hh"
+            or label != _LABELS[http.route.provider_id]
             or min(profile_units, label_units, max_pages) < 1
         ):
             raise Fault("INVALID_CONFIG")
         self.http, self._token, self.label, self.sender = http, token, label, sender
         self.profile_units, self.label_units, self.max_pages = profile_units, label_units, max_pages
+        self.check_access = check_access
 
     def _read(self, path, units, **params):
+        if self.check_access:
+            self.check_access()
         return self.http.get(_BASE + path, params=params, units=units, token=self._token).json()
 
     def _pages(self, path, units, **params):

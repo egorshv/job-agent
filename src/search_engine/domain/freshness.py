@@ -10,6 +10,7 @@ from search_engine.ports import Observation, Record
 FOUR_HOUR_FEED = timedelta(hours=8)
 SIX_HOUR_XML = timedelta(hours=12)
 DAILY_DIGEST = timedelta(hours=48)
+WEEKLY_DIGEST = timedelta(days=7)
 
 
 class FreshnessInput(Record):
