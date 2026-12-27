@@ -101,7 +101,7 @@ docker compose exec -T app python -m search_engine.stand.check --live hh
 |---|---|---|
 | Greenhouse | [greenhouse.json](../../ops/examples/greenhouse.json) | Первый сегмент пути на `job-boards.greenhouse.io` или `boards.greenhouse.io`, например `cloudflare` |
 | Lever | [lever.json](../../ops/examples/lever.json) | Первый сегмент пути на `jobs.lever.co`, например `zoox`. Поддерживается глобальный API |
-| Ashby | [ashby.json](../../ops/examples/ashby.json) | Первый сегмент пути на `jobs.ashbyhq.com`, например `Linear`. Сохраняйте регистр |
+| Ashby | [ashby.json](../../ops/examples/ashby.json) | Первый сегмент пути на `jobs.ashbyhq.com`. Сохраняйте регистр из ссылки на вакансию. Для Linear укажите `linear` |
 
 1. Проверьте [условия чтения и хранения](../../config/providers/README.md) по каждой компании. Скопируйте нужный шаблон в `.search-access/` под тем же именем. Например, `cp -n ops/examples/lever.json .search-access/` сохранит уже существующую настройку. Список компаний и явный запуск поиска дают стенду допуск к личному поиску. Само копирование файла запросов не отправляет.
 2. В профиле должно быть только поле `boards`. Укажите в нём от одной до восьми пар вида `"zoox": "Zoox"`. Ключ — идентификатор из адреса, значение — название работодателя на карточке. Используйте до 100 латинских букв, цифр, дефисов и подчёркиваний в ключе, начните с буквы или цифры. Полные URL не принимаются. Если у вас старый профиль, проверьте список компаний и удалите поля `basis` и `approved_until`. С лишними полями стенд вернёт `CONFIG_INVALID`.
