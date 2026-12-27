@@ -12,7 +12,7 @@ from pydantic import Field
 from sqlalchemy.dialects.postgresql import insert
 
 from search_engine.domain.identity import decide_identity, revision
-from search_engine.ports import IngestFacts, Observation, Policy, Record, Route
+from search_engine.ports import OPTIONAL_FIELDS, IngestFacts, Observation, Policy, Record, Route
 from search_engine.worker.queue import Lease, enqueue, finish
 
 from . import tables as t
@@ -101,13 +101,7 @@ def _check(conn, owner, page, at, policy):
     _guard_route(conn, owner, route_id(page.route))
     fields = frozenset(
         name
-        for name in (
-            "source_url",
-            "job_description",
-            "application_url",
-            "company_name",
-            "attribution_url",
-        )
+        for name in OPTIONAL_FIELDS
         if any(getattr(row, name) is not None for row in page.items)
     )
     for op in ("process", "store"):

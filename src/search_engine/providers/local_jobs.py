@@ -1,4 +1,4 @@
-"""Bounded mappings for the operator's P14 feed and P03 saved search."""
+"""Bounded mappings for the operator's XML feed and saved searches."""
 
 import json
 import re
@@ -6,17 +6,23 @@ from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-from search_engine.domain.freshness import DAILY_DIGEST, SIX_HOUR_XML
+from search_engine.domain.freshness import DAILY_DIGEST, SIX_HOUR_XML, WEEKLY_DIGEST
 from search_engine.domain.market import GeoEvidence, classify
 from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
+from search_engine.providers import remocate
 from search_engine.providers.batch import Batch
 from search_engine.providers.remote_job import download
 from search_engine.providers.telegram import valid_post
 from search_engine.transport.http import Fault
-from search_engine.transport.mail import Gmail
+from search_engine.transport.mail import Gmail, text_links
 
-CREDIT = {"P12": "https://himalayas.app", "P14": "https://remote-job.ru", "P03": "https://hh.ru"}
+CREDIT = {
+    "P12": "https://himalayas.app",
+    "P14": "https://remote-job.ru",
+    "P03": "https://hh.ru",
+    "P13": remocate.ORIGIN,
+}
 _REMOTE = re.compile(r"/vacancy/(?:show/)?([1-9][0-9]{0,18})(?:/[\w-]+)?/?")
 _HH = re.compile(r"/vacancy/([1-9][0-9]{0,18})/?")
 _FIELDS = frozenset({"source_url", "application_url", "company_name", "attribution_url"})
@@ -25,6 +31,8 @@ _FIELDS = frozenset({"source_url", "application_url", "company_name", "attributi
 def valid_link(provider, url):
     if not isinstance(url, str) or len(url) > 2048:
         return False
+    if provider == "P13":
+        return remocate.valid_job(url)
     if provider == "P12":
         return bool(
             re.fullmatch(
@@ -224,20 +232,6 @@ class _Anchors(HTMLParser):
             self.href = None
 
 
-def _text_links(text):
-    previous = ""
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        match = re.search(r"https?://[^\s<>]+", line)
-        if match:
-            yield match[0], line[: match.start()].strip(" :–—-") or previous
-            previous = ""
-        else:
-            previous = line
-
-
 def _digest(mime, body):
     if mime == "text/html":
         parser = _Anchors()
@@ -245,7 +239,7 @@ def _digest(mime, body):
         parser.close()
         links = parser.links
     else:
-        links = _text_links(body)
+        links = text_links(body)
     jobs = {}
     digest_only = False
     vacancies = set()
@@ -282,19 +276,25 @@ def _digest(mime, body):
     return jobs
 
 
-def read_mail(http, cursor, access, token):
-    end = http.authorize(_FIELDS)
+def read_mail(http, cursor, access, token, *, check_access=None, history=DAILY_DIGEST):
+    weekly = http.route.provider_id == "P13"
+    window = WEEKLY_DIGEST if weekly else history
+    end = http.authorize(remocate.FIELDS if weekly else _FIELDS)
     client = Gmail(
         http,
         token=token,
-        label="jobs/hh",
+        label="jobs/remocate" if weekly else "jobs/hh",
         sender=access.sender,
         profile_units=10,
         label_units=10,
         max_pages=2,
+        check_access=check_access,
     )
     batch = client.sync(
-        _digest, history_id=cursor, mailbox=access.mailbox, since=http.clock() - DAILY_DIGEST
+        remocate.decode_digest if weekly else _digest,
+        history_id=cursor,
+        mailbox=access.mailbox,
+        since=http.clock() - window,
     )
     rows = {}
     received = 0
@@ -310,18 +310,25 @@ def read_mail(http, cursor, access, token):
         at = batch.received_at[message]
         if not jobs:
             warnings.add("DIGEST_LINK_ONLY")
-        for key, title in jobs.items():
+        for key, card in jobs.items():
             received += 1
-            if key not in rows or at > rows[key].collected_at:
+            if key in rows and at <= rows[key].collected_at:
+                continue
+            until = min(end, at + window)
+            if weekly:
+                rows[key] = card.observation(http.route, key, at, until)
+            else:
                 rows[key] = _row(
                     http,
                     key,
                     CREDIT["P03"] + "/vacancy/" + key,
-                    title,
+                    card,
                     at,
-                    min(end, at + DAILY_DIGEST),
+                    until,
                     evidence,
                 )
+    if check_access:
+        check_access()
     return Batch(
         tuple(rows.values()),
         received,

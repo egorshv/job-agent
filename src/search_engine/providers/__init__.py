@@ -30,6 +30,8 @@ class Subscription(Record):
             return "OUT_OF_SCOPE"
         if self.market_scope is None:
             return "UNKNOWN_SCOPE"
+        if query.market == "ALL":
+            return "PARTIAL_SCOPE"
         if query.market not in self.market_scope:
             return "OUT_OF_SCOPE"
         if self.semantics != "TITLE_OR" or not self.expressions:
@@ -67,7 +69,11 @@ def _plan_route(
 
     if state.health == "INVALID_CONFIG":
         return skip("INVALID_CONFIG")
-    if state.verified_markets is not None and query.market not in state.verified_markets:
+    if (
+        query.market != "ALL"
+        and state.verified_markets is not None
+        and query.market not in state.verified_markets
+    ):
         return skip("OTHER_MARKET")
     search = policy.check(owner, route, "search", at)
     if not search.allowed:
@@ -109,9 +115,16 @@ def _plan_route(
                     # No unverified Boolean syntax, negative or geography filters.
                     phrases = tuple(dict.fromkeys(query.title_keywords))
                     gaps.append("NATIVE_RECALL_UNVERIFIED")
+    # Only changes to the actual upstream request need a separate cache/cursor.
+    fetch_scope = None
+    if route.provider_id == "P12" and query.market == "ALL":
+        fetch_scope = "all_markets"
+    elif route.provider_id in ("TG", "P03") and query.published_within_hours == 168:
+        fetch_scope = "week"
     return Plan(
         provider_id=route.provider_id,
         route=route,
+        fetch_scope=fetch_scope,
         selected=True,
         reason=reason,
         phrases=phrases,
@@ -147,6 +160,8 @@ class Registry:
         if (route.provider_id, route.channel) not in {
             ("P14", "XML"),
             ("P03", "EMAIL"),
+            ("P13", "HTML"),
+            ("P13", "EMAIL"),
             ("TG", "HTML"),
         }:
             return cls.authorized(route)

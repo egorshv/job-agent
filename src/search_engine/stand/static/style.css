@@ -47,7 +47,7 @@ select,.terms{width:100%;border:1px solid #d8dbe7;border-radius:10px;font-weight
 select{height:41px;padding:0 34px 0 12px;appearance:none}
 .select svg{position:absolute;top:12px;right:12px;pointer-events:none;color:var(--dim)}
 .markets label{flex:1;cursor:pointer}
-.markets label:first-child{flex:1.6}
+.markets label:nth-child(2){flex:2.2}
 .markets input{position:absolute;opacity:0;width:1px;height:1px}
 .markets input:focus-visible+span{outline:2px solid var(--accent)}
 .markets input:disabled+span{opacity:.5;cursor:default}
@@ -65,6 +65,12 @@ small{display:block;margin-top:5px;font-size:12px;color:var(--dim);font-weight:4
 #sources{display:grid;grid-template-columns:1fr 1fr;font-weight:450;font-size:13px;gap:10px}
 #sources label{display:flex;align-items:center;gap:8px;cursor:pointer}
 #sources input{accent-color:var(--accent);margin:0;width:16px;height:16px}
+#sources label:has(:disabled){cursor:default;color:var(--dim)}
+#setup{font-size:12px;font-weight:400;margin-top:10px;overflow-wrap:anywhere}
+#setup summary{color:var(--accent);font-weight:550}
+#setup summary::after{content:" +"}
+#setup[open] summary::after{content:" −"}
+#issues p{margin-top:7px;color:var(--dim)}
 #submit{background:var(--accent);color:white;width:100%;font-size:14px;min-height:45px;border-radius:10px;margin-top:23px;box-shadow:0 3px 7px #5440c41f}
 #submit:not(:disabled):hover{background:#523bc6;color:white}
 #disclosure,#validation,#notice{color:#666b82;font-size:13px;margin-top:14px;line-height:1.5}

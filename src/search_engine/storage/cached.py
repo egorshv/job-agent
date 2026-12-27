@@ -52,7 +52,7 @@ class _Entry:
 def _compact(snapshot):
     # source_key can itself be a URL. Matching only uses the observation UUID.
     omit = dict.fromkeys(OPTIONAL_FIELDS)
-    omit.update(namespace="worker", source_key="redacted", identity_keys=(), published_at=None)
+    omit.update(namespace="worker", source_key="redacted", identity_keys=())
     rows = tuple(row.model_copy(update=omit) for row in snapshot.observations)
     return snapshot.model_copy(update={"observations": rows})
 

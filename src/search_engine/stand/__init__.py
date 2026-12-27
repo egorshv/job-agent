@@ -4,10 +4,11 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
-from uuid import UUID
+from urllib.parse import urlencode
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,34 +16,42 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from search_engine.bootstrap import Problem
-from search_engine.domain.freshness import observation_status
-from search_engine.domain.title import match_title
-from search_engine.ports import InvalidQuery, SnapshotGone
+from search_engine.domain.freshness import WEEKLY_DIGEST, observation_status
+from search_engine.domain.title import match_title, normalize_terms
+from search_engine.ports import InvalidQuery, MarketFilter, PublicationHours, SnapshotGone
 from search_engine.providers.local_jobs import valid_listing
+from search_engine.search.matching import listing_date
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
 from search_engine.stand.sources import LIVE, describe, readiness, service_key
 from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P14", "TG"]
+type Source = Literal["P12", "P02", "P03", "P13", "P14", "TG"]
 
 
 class Search(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    market: Literal["RU", "INTERNATIONAL"]
+    market: MarketFilter
+    published_within_hours: PublicationHours | None = None
     title_keywords: list[Term] = Field(min_length=1, max_length=12)
     exclude_keywords: list[Term] = Field(default_factory=list, max_length=12)
-    sources: list[Source] = Field(min_length=1, max_length=4)
+    sources: list[Source] = Field(min_length=1, max_length=len(LIVE))
     public_read: bool = False
     private_read: bool = False
 
 
-def view(service, mode, run_id, source="P12"):
-    run = service.get(mode, run_id)
-    data = {"mode": mode, "id": str(run_id), "status": run.status, "warnings": run.warnings}
+def view(service, mode, run, source=None):
+    data = {
+        "mode": mode,
+        "id": str(run.search_run_id),
+        "status": run.status,
+        "warnings": run.warnings,
+    }
     if mode == "live":
         data["source"] = source
+        if source == "P13":
+            data["channel"] = service.ingestion.permits.route.channel
     if not run.report:
         return data
     report = run.report
@@ -65,6 +74,10 @@ def view(service, mode, run_id, source="P12"):
         },
         providers={p: state for p, state in report["outcomes"].items() if state != "skipped"},
     )
+    if data.get("channel") == "EMAIL":
+        data["stats"]["window_days"] = WEEKLY_DIGEST.days
+    if run.normalized.published_within_hours:
+        data["stats"]["reasons"] = {"DATE_UNKNOWN": 0, "OUTSIDE_PERIOD": 0, **report["reasons"]}
     if run.status not in ("COMPLETED", "PARTIAL"):
         return data
     if mode == "live" and report["received"] and report["received"] == report["invalid"]:
@@ -81,10 +94,14 @@ def view(service, mode, run_id, source="P12"):
             r.observation_id in unavailable or observation_status(r, at) != "FRESH" for r in refs
         ):
             raise SnapshotGone
+        date_kind, date = listing_date(row)
         item = {
             "job_id": str(row.job_id),
             "title": row.job_title,
             "company": row.company_name,
+            "markets": row.job_market,
+            "date_kind": date_kind,
+            "date": date,
             "sources": sorted({r.route.provider_id for r in refs}),
             "matched": matched,
             "conflict": conflict,
@@ -105,6 +122,12 @@ def view(service, mode, run_id, source="P12"):
                 checked_at=row.published_at if source == "TG" else row.collected_at,
                 valid_until=row.valid_until.astimezone(UTC),
             )
+            if source == "P13":
+                item.update(
+                    work_format=row.work_format,
+                    relocation_required=row.relocation_required,
+                    job_location=row.job_location,
+                )
         return item
 
     items = [
@@ -118,7 +141,7 @@ def view(service, mode, run_id, source="P12"):
     ]
     if len(items) != report["unique"]:
         raise SnapshotGone
-    if mode == "live" and source == "TG":
+    if mode == "live" and LIVE[source].selectable_market and run.normalized.market != "ALL":
         # The market gate runs before title filtering. Only show matching posts
         # separately, without assigning a country or changing the search report.
         unknown = []
@@ -157,7 +180,73 @@ def view(service, mode, run_id, source="P12"):
         data["stats"]["verified_now"] = sum(
             item["checked_at"] >= datetime.fromisoformat(run.started_at) for item in items
         )
-    return {**data, "items": items}
+    return {**data, "items": sorted(items, key=by_date, reverse=True)}
+
+
+def by_date(item):
+    return item["date"] or datetime.min.replace(tzinfo=UTC)
+
+
+def combined_view(services, run_id, sources):
+    """Poll independent queues under one ID. Never cache authorized cards between polls."""
+    runs, parts = {}, {}
+    for pid in sources:
+        if issue := readiness(services, pid):
+            parts[pid] = {"status": "FAILED", "warnings": [issue]}
+            continue
+        service = services[service_key(pid)]
+        try:
+            runs[pid] = service.get("live", run_id)
+        except SnapshotGone:
+            parts[pid] = {"status": "FAILED", "warnings": ["SNAPSHOT_GONE"]}
+
+    data = {"id": str(run_id), "mode": "live", "sources": sources}
+    if any(not run.finished_at for run in runs.values()):
+        return {**data, "status": "WAITING", "warnings": []}
+    for pid, run in runs.items():
+        try:
+            parts[pid] = view(services[service_key(pid)], "live", run, pid)
+        except SnapshotGone:
+            parts[pid] = {"status": "FAILED", "warnings": ["SNAPSHOT_GONE"]}
+
+    data["details"] = {
+        pid: {"warnings": part["warnings"], "status": part["status"], "stats": part.get("stats")}
+        for pid, part in parts.items()
+    }
+    data["warnings"] = sorted({w for part in parts.values() for w in part["warnings"]})
+    usable = [p for p in parts.values() if "items" in p]
+    if not usable:
+        return {**data, "status": "FAILED"}
+
+    # A failed read can still have matches in its old snapshot. Only count visible
+    # results, but include every source's load attempts and validation errors.
+    stats = [p["stats"] for p in usable]
+    loads = [p["stats"] for p in parts.values() if "stats" in p]
+    totals = {
+        key: sum(s[key] for s in stats)
+        for key in ("snapshot", "MATCH", "duplicates", "unique", "verified_now")
+    }
+    for key in ("attempts", "received", "invalid"):
+        totals[key] = sum(s[key] for s in loads)
+    totals["reasons"] = {
+        reason: sum(s["reasons"][reason] for s in stats) for reason in stats[0]["reasons"]
+    }
+    totals["duration_seconds"] = max(s["duration_seconds"] for s in loads)
+    data.update(
+        request=usable[0]["request"],
+        status="COMPLETED"
+        if all(p["status"] == "COMPLETED" for p in parts.values())
+        else "PARTIAL",
+        stats=totals,
+        providers={
+            pid: p["providers"][pid] if "items" in p else "failed" for pid, p in parts.items()
+        },
+        items=sorted((i for p in usable for i in p["items"]), key=by_date, reverse=True),
+        unknown_market_items=sorted(
+            (i for p in usable for i in p.get("unknown_market_items", [])), key=by_date, reverse=True
+        ),
+    )
+    return data
 
 
 def error(code, status):
@@ -236,49 +325,65 @@ def create_app(runtime=start):
 
     @app.post("/api/{mode}/runs", status_code=202)
     def submit(mode: Mode, body: Search):
-        source = body.sources[0]
+        selected = set(body.sources)
+        services = app.state.services
+        if len(selected) != len(body.sources):
+            raise Problem(422, "INVALID_STRUCTURE")
         if mode == "live":
             if (
-                body.public_read != (source == "P12")
-                or body.private_read != (source != "P12")
-                or len(body.sources) != 1
-                or source not in LIVE
-                or (source != "TG" and body.market != LIVE[source].market)
+                body.public_read != ("P12" in selected)
+                or body.private_read != bool(selected - {"P12"})
+                or not selected <= LIVE.keys()
+                or any(
+                    not LIVE[pid].selectable_market and body.market not in ("ALL", LIVE[pid].market)
+                    for pid in selected
+                )
             ):
                 raise Problem(422, "PUBLIC_SCOPE")
             if len(body.title_keywords) > 3:
                 raise Problem(422, "TOO_MANY_TERMS")
-            if issue := readiness(app.state.services, source):
-                raise Problem(409, issue)
-        elif body.public_read or body.private_read or not set(body.sources) <= ROUTES.keys():
+            # All access checks precede the first enqueue, including mixed public/private runs.
+            for pid in body.sources:
+                if issue := readiness(services, pid):
+                    raise Problem(409, issue)
+        elif body.public_read or body.private_read or not selected <= ROUTES.keys():
             raise Problem(422, "PUBLIC_SCOPE")
-        service = app.state.services[service_key(source) if mode == "live" else mode]
-        payload = body.model_dump(exclude={"sources", "public_read", "private_read"})
-        service.search.normalize(payload)
-        snapshot_id = None
+        payload = body.model_dump(
+            exclude={"sources", "public_read", "private_read"}, exclude_none=True
+        )
+        query = normalize_terms(payload)
+        run_id = uuid4()
+        path = f"{mode}/runs/{run_id}"
         if mode == "demo":
-            routes = tuple(ROUTES[p] for p in dict.fromkeys(body.sources))
+            service = services[mode]
+            routes = tuple(ROUTES[p] for p in body.sources)
             snapshot_id = service.store.capture(
                 mode, routes, service.clock(), service.policy
             ).snapshot_id
-        accepted = service.submit(mode, payload, snapshot_id=snapshot_id)
-        path = f"{mode}/runs/{accepted.search_run_id}"
-        if mode == "live":
-            path += f"?source={source}"
-        return {"id": accepted.search_run_id, "status": accepted.status, "path": path}
+            service.submit_normalized(mode, payload, query, snapshot_id=snapshot_id, run_id=run_id)
+        else:
+            for pid in body.sources:
+                services[service_key(pid)].submit_normalized(mode, payload, query, run_id=run_id)
+            path += "?" + urlencode({"source": body.sources}, doseq=True)
+        return {"id": run_id, "status": "QUEUED", "path": path}
 
     @app.get("/api/{mode}/runs/{run_id}")
-    def result(mode: Mode, run_id: UUID, source: Source | None = None):
+    def result(mode: Mode, run_id: UUID, source: Annotated[list[Source] | None, Query()] = None):
+        services = app.state.services
         if mode == "demo":
             if source is not None:
                 raise Problem(422, "PUBLIC_SCOPE")
-            return view(app.state.services[mode], mode, run_id)
-        source = source or "P12"  # Backwards-compatible with the initial stand.
-        if source not in LIVE:
+            return view(services[mode], mode, services[mode].get(mode, run_id))
+        sources = source or ["P12"]  # Backwards-compatible with the initial stand.
+        if len(set(sources)) != len(sources) or not set(sources) <= LIVE.keys():
             raise Problem(422, "PUBLIC_SCOPE")
-        if issue := readiness(app.state.services, source):
+        if len(sources) > 1:
+            return combined_view(services, run_id, sources)
+        pid = sources[0]
+        if issue := readiness(services, pid):
             raise Problem(409, issue)
-        return view(app.state.services[service_key(source)], mode, run_id, source)
+        service = services[service_key(pid)]
+        return view(service, mode, service.get(mode, run_id), pid)
 
     app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True))
     return app

@@ -77,6 +77,8 @@ def check(live=False, provider="P12", terms=None, market=None):
         "ok": ok,
         "mode": mode,
         "source": LIVE[provider].key if live else "synthetic",
+        **({"channel": data["channel"]} if "channel" in data else {}),
+        **({"window_days": stats["window_days"]} if "window_days" in stats else {}),
         "status": data["status"],
         "warnings": data["warnings"],
         "attempts": stats.get("attempts", 0),
@@ -101,10 +103,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--term", action="append", help="Live title phrase (repeat up to three times)"
     )
-    parser.add_argument("--market", choices=("RU", "INTERNATIONAL"), help="Market for Telegram")
+    parser.add_argument(
+        "--market", choices=("RU", "INTERNATIONAL"), help="Market for Telegram or Remocate"
+    )
     args = parser.parse_args()
-    if args.market and args.live != "telegram":
-        parser.error("--market requires --live telegram")
+    if args.market and not (args.live and LIVE[BY_NAME[args.live]].selectable_market):
+        parser.error("--market requires --live telegram or --live remocate")
     if args.term and (not args.live or len(args.term) > 3):
         parser.error("--term requires --live and accepts up to three phrases")
     try:

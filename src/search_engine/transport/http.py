@@ -21,6 +21,8 @@ _ORIGINS = {
     ("TG", "HTML"): "t.me",
     ("P14", "XML"): "remote-job.ru",
     ("P03", "EMAIL"): "gmail.googleapis.com",
+    ("P13", "EMAIL"): "gmail.googleapis.com",
+    ("P13", "HTML"): "www.remocate.app",
     ("P12", "REST"): "himalayas.app",
 }
 
@@ -201,6 +203,14 @@ class Http:
             raise Fault("HOST_BLOCKED")
         if units < 1:
             raise Fault("INVALID_BUDGET")
+        if self.host == "www.remocate.app" and (
+            token is not None
+            or not re.fullmatch(
+                rb"/job-categories/[a-z0-9][a-z0-9-]{0,63}(?:\?page=[1-9][0-9]{0,3})?",
+                target.raw_path,
+            )
+        ):
+            raise Fault("INVALID_URL")
         if self.host == "t.me" and (
             token is not None
             or not re.fullmatch(
