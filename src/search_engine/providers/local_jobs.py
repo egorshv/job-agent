@@ -282,7 +282,7 @@ def _digest(mime, body):
     return jobs
 
 
-def read_mail(http, cursor, access, token):
+def read_mail(http, cursor, access, token, *, history=DAILY_DIGEST):
     end = http.authorize(_FIELDS)
     client = Gmail(
         http,
@@ -294,7 +294,7 @@ def read_mail(http, cursor, access, token):
         max_pages=2,
     )
     batch = client.sync(
-        _digest, history_id=cursor, mailbox=access.mailbox, since=http.clock() - DAILY_DIGEST
+        _digest, history_id=cursor, mailbox=access.mailbox, since=http.clock() - history
     )
     rows = {}
     received = 0
@@ -319,7 +319,7 @@ def read_mail(http, cursor, access, token):
                     CREDIT["P03"] + "/vacancy/" + key,
                     title,
                     at,
-                    min(end, at + DAILY_DIGEST),
+                    min(end, at + history),
                     evidence,
                 )
     return Batch(

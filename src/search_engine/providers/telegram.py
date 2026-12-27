@@ -242,7 +242,7 @@ def _job(text):
     return title, company, lines
 
 
-def _channel(http, access, channel, previous, end, fetch):
+def _channel(http, access, channel, previous, end, fetch, history):
     posts = {}
     before = None
     truncated = False
@@ -255,7 +255,7 @@ def _channel(http, access, channel, previous, end, fetch):
         posts.update(current)
         before = preview.before
         oldest = min(current)
-        if not before or oldest <= previous or current[oldest][0] <= http.clock() - DAILY_DIGEST:
+        if not before or oldest <= previous or current[oldest][0] <= http.clock() - history:
             break
         if before != oldest:
             raise Fault("TELEGRAM_FORMAT")
@@ -264,7 +264,7 @@ def _channel(http, access, channel, previous, end, fetch):
     rows = []
     at = http.clock()
     for number, (published, text) in posts.items():
-        if not at - DAILY_DIGEST < published <= at:
+        if not at - history < published <= at:
             continue
         try:
             job = _job(text)
@@ -276,7 +276,7 @@ def _channel(http, access, channel, previous, end, fetch):
         market = classify(_geography(lines, access.verified_ru_hiring_scope))
         credit = f"https://t.me/{channel}"
         url = f"{credit}/{number}"
-        until = min(end, published + DAILY_DIGEST)
+        until = min(end, published + history)
         rows.append(
             Observation(
                 route=http.route,
@@ -298,7 +298,7 @@ def _channel(http, access, channel, previous, end, fetch):
     return rows, max(posts), page + 1, truncated
 
 
-def read_telegram(http, cursor, access, *, check_access=None):
+def read_telegram(http, cursor, access, *, check_access=None, history=DAILY_DIGEST):
     end = http.authorize(_FIELDS)
     checkpoint = json.loads(cursor) if cursor else {}
     completed = deque(maxlen=TELEGRAM_PER_MINUTE)
@@ -324,7 +324,7 @@ def read_telegram(http, cursor, access, *, check_access=None):
     for index, channel in enumerate(access.channels, start=1):
         try:
             jobs, newest, count, limited = _channel(
-                http, access, channel, checkpoint.get(channel, 0), end, fetch
+                http, access, channel, checkpoint.get(channel, 0), end, fetch, history
             )
         except Fault as exc:
             if exc.code in {

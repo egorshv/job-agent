@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 
 from search_engine.policy import Policy
-from search_engine.ports import Observation, Route, SnapshotGone
+from search_engine.ports import Observation, Query, Route, Snapshot, SnapshotGone
 from search_engine.ports.memory import MemoryStore
 from search_engine.search import Engine
 from search_engine.storage import PostgresStore
@@ -116,3 +116,31 @@ def test_precedence_of_non_text_rejections():
     )
     with pytest.raises(ValueError, match="DUPLICATE_SNAPSHOT_MEMBER"):
         score(stale, stale)
+
+
+@pytest.mark.parametrize("hours", [24, 48, 168])
+def test_period_uses_snapshot_time_before_market_and_grouping(hours):
+    cutoff = NOW - timedelta(hours=hours)
+    dates = [None, cutoff, cutoff + timedelta(seconds=1), NOW, NOW + timedelta(seconds=1)]
+    rows = tuple(
+        publication(str(i), "J1", "P14", [], "Python Developer", "FRESH").model_copy(
+            update={"published_at": date}
+        )
+        for i, date in enumerate(dates, 1)
+    )
+    snapshot = Snapshot(
+        owner="x", as_of=NOW, expires_at=NOW + timedelta(hours=1), observations=rows
+    )
+    query = Query(market="ALL", title_keywords=("python",), published_within_hours=hours)
+    result = Engine.evaluate(query, snapshot)
+    assert [e.reason for e in result.evidence] == [
+        "DATE_UNKNOWN",
+        "OUTSIDE_PERIOD",
+        "MATCH",
+        "MATCH",
+        "OUTSIDE_PERIOD",
+    ]
+    assert result.results[0].references == tuple(r.observation_id for r in rows[2:4])
+    filtered = Engine.evaluate(query.model_copy(update={"market": "RU"}), snapshot)
+    assert [e.reason for e in filtered.evidence].count("MARKET_UNKNOWN") == 2
+    assert not filtered.results

@@ -127,7 +127,8 @@ def report(
         row = rows[item.observation_id]
         if row.job_id != item.job_id:
             raise ValueError("INCONSISTENT_JOB")
-        reasons[item.reason] += 1
+        # Local filters may add rejection reasons outside the standard v1 set.
+        reasons[item.reason] = reasons.get(item.reason, 0) + 1
         if item.reason == "MATCH":
             by_job[row.job_id].add(row.route.provider_id)
         age = (snapshot.as_of - row.collected_at).total_seconds()

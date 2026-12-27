@@ -74,6 +74,11 @@ def normalize(payload: dict) -> Query:
             "INVALID_TERM" if error.validator in {"pattern", "minLength"} else "INVALID_STRUCTURE"
         )
         raise InvalidQuery(code, path)
+    return normalize_terms(payload)
+
+
+def normalize_terms(payload: dict) -> Query:
+    """Shared by the v1 and local stand adapters after their own structural checks."""
     include, title_indices = _terms(payload, "title_keywords")
     exclude, exclude_indices = _terms(payload, "exclude_keywords")
     shadowed = sum(bool(_hits(term, exclude)) for term in include)
@@ -81,6 +86,7 @@ def normalize(payload: dict) -> Query:
         raise InvalidQuery("UNSATISFIABLE", "title_keywords")
     return Query(
         market=payload["market"],
+        published_within_hours=payload.get("published_within_hours"),
         title_keywords=include,
         title_indices=title_indices,
         exclude_keywords=exclude,
