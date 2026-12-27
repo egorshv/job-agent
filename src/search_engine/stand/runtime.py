@@ -111,6 +111,14 @@ class LocalLimits:
     per_day: int
 
 
+class _BoardSession(Service):
+    def _execute(self, row, lease, started):
+        # A persistent queue can outlive the operator's explicit search session.
+        if row.created_at < self.ingestion.permits.grants[0].start:
+            raise PermissionError
+        super()._execute(row, lease, started)
+
+
 def live_service(db, *, provider="P12", transport=None, access=None):
     at = now()
     if provider != "P12" and access is None:
@@ -233,7 +241,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             transport=transport,
             feed=True,
         )
-    return Service(
+    service_type = _BoardSession if provider in CAREER_BOARDS else Service
+    return service_type(
         db,
         credentials=Credentials({}),
         registry=Registry.local_pilot(route),
@@ -253,11 +262,39 @@ def worker(service, owner, stop):
             stop.wait(0.25)
 
 
+def board_schemas(admin):
+    # Restrict discovery to stand-managed board schemas containing observations.
+    query = sa.text(
+        "SELECT schemaname FROM pg_catalog.pg_tables "
+        "WHERE tablename = 'observation' "
+        "AND schemaname ~ '^live_p1[678]_local_[0-9a-f]{20}$'"
+    )
+    with admin.connect() as conn:
+        return set(conn.scalars(query))
+
+
+def purge_inactive_boards(admin, active_schemas):
+    # Retired profiles have no worker. Expire their data without polling or
+    # dropping the schedules that protect against a premature retry.
+    inactive = board_schemas(admin) - active_schemas
+    for schema in inactive:
+        with admin.begin() as conn:
+            conn.execute(sa.select(sa.func.set_config("search_path", schema, True)))
+            purge(conn, "live", now())
+    return bool(inactive)
+
+
+def _clean_inactive_boards(admin, active_schemas, stop):
+    while not stop.wait(60):
+        purge_inactive_boards(admin, active_schemas)
+
+
 @contextmanager
 def start():
     # Separate schemas also isolate claim() and the database-backed request budget.
     admin = sa.create_engine(DATABASE)
     engines, threads, services = [], [], {}
+    active_schemas = set()
     stop = Event()
     try:
         for provider in (None, *LIVE):
@@ -278,6 +315,7 @@ def start():
             )
             engines.append(engine)
             migrate(engine)
+            active_schemas.add(schema)
             services[name] = (
                 live_service(engine, provider=provider, access=access)
                 if provider
@@ -286,6 +324,12 @@ def start():
             thread = Thread(target=worker, args=(services[name], owner, stop), daemon=True)
             threads.append(thread)
             thread.start()
+        if purge_inactive_boards(admin, active_schemas):
+            cleaner = Thread(
+                target=_clean_inactive_boards, args=(admin, active_schemas, stop), daemon=True
+            )
+            threads.append(cleaner)
+            cleaner.start()
         yield services, threads
     finally:
         stop.set()
