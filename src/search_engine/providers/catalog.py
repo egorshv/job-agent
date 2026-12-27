@@ -54,6 +54,18 @@ LOCAL_TELEGRAM = Manifest(
     limitation="PUBLIC_PREVIEW_ONLY",
 )
 
+CAREER_BOARDS: dict[str, Manifest] = {
+    provider: Manifest(
+        provider_id=provider,
+        name=name,
+        readiness="REQUIRES_MANUAL_CONFIGURATION",
+        endpoints=(Endpoint(channel="REST", capability="FEED", quota_group=name.lower()),),
+        fallback="MANUAL_REVIEW_ONLY",
+        limitation="CONFIGURED_BOARDS_ONLY",
+    )
+    for provider, name in (("P16", "Greenhouse"), ("P17", "Lever"), ("P18", "Ashby"))
+}
+
 MAIL = Endpoint(channel="EMAIL", capability="MAIL", quota_group="gmail")
 CATALOG = (
     _manual("P01", "getmatch"),

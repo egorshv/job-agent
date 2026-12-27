@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 
 from search_engine.ports import Market, Mode, Plan, Policy, Query, Record, Route
 
-from .catalog import CATALOG, LOCAL_TELEGRAM, Endpoint
+from .catalog import CAREER_BOARDS, CATALOG, LOCAL_TELEGRAM, Endpoint
 
 
 class Subscription(Record):
@@ -157,7 +157,8 @@ class Registry:
     @classmethod
     def local_pilot(cls, route: Route) -> Self:
         """The stand has exactly one owner-authorized route per isolated schema."""
-        if (route.provider_id, route.channel) not in {
+        board = CAREER_BOARDS.get(route.provider_id) if route.channel == "REST" else None
+        if not board and (route.provider_id, route.channel) not in {
             ("P14", "XML"),
             ("P03", "EMAIL"),
             ("P13", "HTML"),
@@ -166,7 +167,9 @@ class Registry:
         }:
             return cls.authorized(route)
         instance = cls()
-        if route.provider_id == "TG":
+        if board:
+            instance._catalog = (board,)
+        elif route.provider_id == "TG":
             instance._catalog = (LOCAL_TELEGRAM,)
         instance._active[(route.provider_id, route.channel)] = route
         instance._pilot = route

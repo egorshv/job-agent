@@ -10,8 +10,9 @@ from search_engine.domain.freshness import DAILY_DIGEST, SIX_HOUR_XML, WEEKLY_DI
 from search_engine.domain.market import GeoEvidence, classify
 from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
-from search_engine.providers import remocate
+from search_engine.providers import career_boards, remocate
 from search_engine.providers.batch import Batch
+from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.remote_job import download
 from search_engine.providers.telegram import valid_post
 from search_engine.transport.http import Fault
@@ -31,6 +32,8 @@ _FIELDS = frozenset({"source_url", "application_url", "company_name", "attributi
 def valid_link(provider, url):
     if not isinstance(url, str) or len(url) > 2048:
         return False
+    if provider in CAREER_BOARDS:
+        return bool(career_boards.listing(provider, url))
     if provider == "P13":
         return remocate.valid_job(url)
     if provider == "P12":
@@ -51,6 +54,9 @@ def valid_link(provider, url):
 
 
 def valid_listing(provider, url, attribution):
+    if provider in CAREER_BOARDS:
+        match = career_boards.listing(provider, url)
+        return bool(match and match["board"] == attribution)
     if provider == "TG":
         return valid_post(url, attribution)
     return valid_link(provider, url) and attribution == CREDIT[provider]
