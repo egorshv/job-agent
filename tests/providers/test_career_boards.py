@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
+from search_engine.domain.freshness import observation_status
 from search_engine.policy import Policy
 from search_engine.ports import Route
 from search_engine.providers import Registry
@@ -92,7 +93,7 @@ def test_pilot_only_and_exact_transport_scope(provider):
     [
         ("P16", {"jobs": [GREENHOUSE]}, "Warsaw, Poland", None, ()),
         ("P17", [LEVER], "Warsaw", "ONSITE", ("INTERNATIONAL",)),
-        ("P18", {"jobs": [ASHBY, ASHBY | {"isListed": False}]}, "Moscow", "HYBRID", ("RU",)),
+        ("P18", {"jobs": [ASHBY]}, "Moscow", "HYBRID", ("RU",)),
     ],
 )
 def test_mapping(provider, body, location, work, market):
@@ -112,7 +113,10 @@ def test_mapping(provider, body, location, work, market):
     assert row.job_status == "UNKNOWN"
     assert row.published_at == (None if provider == "P16" else NOW)
     assert row.updated_at == (NOW if provider == "P16" else None)
-    assert row.valid_until == row.retain_until == NOW + timedelta(hours=8)
+    deadline = NOW + timedelta(hours=4 if provider == "P18" else 8)
+    assert row.valid_until == row.retain_until == deadline
+    assert observation_status(row, deadline - timedelta(microseconds=1)) == "FRESH"
+    assert observation_status(row, deadline) == "STALE"
     assert row.source_url == row.application_url
     assert valid_link(provider, row.source_url)
     assert valid_listing(provider, row.source_url, row.attribution_url)
@@ -123,7 +127,8 @@ def test_mapping(provider, body, location, work, market):
 
 def test_only_explicitly_listed_jobs_and_no_market_for_remote():
     visible = ASHBY | {"workplaceType": "Remote", "isRemote": True, "publishedAt": "2026-01-01"}
-    body = {"jobs": [visible, ASHBY | {"isListed": 1}, ASHBY | {"isListed": False}]}
+    hidden = ASHBY | {"isListed": False, "jobUrl": ASHBY["jobUrl"].replace("42", "43")}
+    body = {"jobs": [visible, ASHBY | {"isListed": 1}, hidden]}
     access = ACCESS.model_copy(update={"approved_until": NOW + timedelta(minutes=20)})
     with client("P18", lambda _: httpx.Response(200, json=body)) as http:
         batch = read_boards(http, access, check_access=lambda: None)
@@ -131,6 +136,20 @@ def test_only_explicitly_listed_jobs_and_no_market_for_remote():
     assert row.work_format == "REMOTE" and not row.job_market and row.published_at is None
     assert row.valid_until == row.retain_until == access.approved_until
     assert batch.invalid == 1 and batch.warnings == ("INVALID_CARD",)
+
+
+@pytest.mark.parametrize("hidden_first", [True, False])
+@pytest.mark.parametrize("identity", [{"jobUrl": ASHBY["jobUrl"]}, {"id": ID}])
+def test_ashby_hidden_uuid_wins_in_both_orders_on_its_own_board(hidden_first, identity):
+    hidden = {"isListed": False, **identity}
+    jobs = [hidden, ASHBY] if hidden_first else [ASHBY, hidden]
+    other = ASHBY | {"jobUrl": ASHBY["jobUrl"].replace("42", "43")}
+    foreign = {"isListed": False, "jobUrl": other["jobUrl"].replace("Test-1", "other")}
+    body = {"jobs": [*jobs, other, foreign]}
+    with client("P18", lambda _: httpx.Response(200, json=body)) as http:
+        batch = read_boards(http, ACCESS, check_access=lambda: None)
+    assert [row.source_url for row in batch.observations] == [other["jobUrl"]]
+    assert batch.received == 1 and not batch.warnings
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
 """Read only configured employers' public job boards through the gated transport."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from iso3166 import countries
 
@@ -11,6 +11,8 @@ from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
 from search_engine.providers.batch import Batch
 from search_engine.transport.http import Fault, Http
+
+BOARD_INTERVAL = timedelta(hours=4)
 
 FIELDS = frozenset(
     {
@@ -184,7 +186,28 @@ def _page(http, access, slug, skip, check_access):
     jobs = reply.json_array() if provider == "P17" else reply.json().get("jobs")
     if not isinstance(jobs, list) or (provider == "P17" and len(jobs) > 100):
         raise Fault("SCHEMA_ERROR")
-    return jobs, at, min(end, access.approved_until, at + FOUR_HOUR_FEED)
+    # Ashby can unlist a posting. Even an old snapshot must expire before a new poll.
+    lifetime = BOARD_INTERVAL if provider == "P18" else FOUR_HOUR_FEED
+    return jobs, at, min(end, access.approved_until, at + lifetime)
+
+
+def _hidden_ashby_keys(jobs, slug):
+    """A private entry overrides any public copy in this board, in either order."""
+    hidden = set()
+    for item in jobs:
+        if not isinstance(item, dict) or item.get("isListed") is not False:
+            continue
+        if "jobUrl" in item:
+            match = listing("P18", item["jobUrl"])
+            if not match or match["slug"] != slug:
+                continue
+            key = match["id"]
+        else:
+            key = item.get("id")
+            if not isinstance(key, str) or not re.fullmatch(_UUID, key):
+                continue
+        hidden.add(f"{slug}:{key}".lower())
+    return hidden
 
 
 def _board(http, access, slug, company, check_access):
@@ -193,6 +216,7 @@ def _board(http, access, slug, company, check_access):
     invalid = duplicates = 0
     for page in range(1, 4):
         jobs, at, until = _page(http, access, slug, (page - 1) * 100, check_access)
+        hidden = _hidden_ashby_keys(jobs, slug) if provider == "P18" else set()
         for item in jobs:
             if not isinstance(item, dict):
                 invalid += 1
@@ -205,6 +229,8 @@ def _board(http, access, slug, company, check_access):
                 row = _observation(http.route, slug, company, item, at, until)
             except (KeyError, ValueError, TypeError):
                 invalid += 1
+                continue
+            if row.source_key.lower() in hidden:
                 continue
             if row.source_key in rows:
                 duplicates += 1
