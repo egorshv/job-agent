@@ -1,0 +1,74 @@
+{
+  "all_s": {
+    "max": 2.42266,
+    "p50": 1.17603,
+    "p95": 1.78274
+  },
+  "attempts": 100,
+  "cgroup_limits": {
+    "cpu.max": "400000 100000",
+    "memory.max": "17179869184"
+  },
+  "clients": 5,
+  "cpus": 5,
+  "diagnostic_only": false,
+  "elapsed_s": 27.96993,
+  "errors": {},
+  "execution_s": {
+    "max": 2.35777,
+    "p50": 1.11032,
+    "p95": 1.72282
+  },
+  "peak_rss_after_warmup_mib": 191.38,
+  "peak_rss_mib": 194.25,
+  "platform": "Linux",
+  "poll_interval_s": 0.02,
+  "polls": 2587,
+  "postgres": "16.16",
+  "postgres_activity": {
+    "active_peak": 8,
+    "lock_wait_peak_sessions": 2,
+    "lock_wait_samples": 4,
+    "lwlock_wait_samples": 27,
+    "samples": 443
+  },
+  "provider_reads": 0,
+  "python": "3.12.14",
+  "queue_s": {
+    "max": 0.05185,
+    "p50": 0.01697,
+    "p95": 0.03906
+  },
+  "revision": "d0261df",
+  "rows": 10000,
+  "stages": {
+    "evaluate_and_report_s": {
+      "max": 0.2409,
+      "p50": 0.00685,
+      "p95": 0.06826
+    },
+    "finalize_s": {
+      "max": 1.36494,
+      "p50": 0.88648,
+      "p95": 1.28546
+    },
+    "plan_and_read_s": {
+      "max": 1.19499,
+      "p50": 0.15891,
+      "p95": 0.7713
+    }
+  },
+  "success_s": {
+    "max": 2.42266,
+    "p50": 1.17603,
+    "p95": 1.78274
+  },
+  "successful": 100,
+  "target_met": true,
+  "target_p95_s": 2.0,
+  "timeout_s": 30.0,
+  "warmup_error": null,
+  "warmup_s": 1.50001,
+  "worker_errors": {},
+  "worker_threads": 5
+}

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Поиск вакансий · Job Agent</title>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.84c-1 .4-1 1.2-1 2M12 17h.01"/></symbol>
+  <symbol id="filters" viewBox="0 0 24 24"><path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2.25"/><circle cx="16" cy="17" r="2.25"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="export" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
+  <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12h.01"/></symbol>
+  <symbol id="briefcase" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="3"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M2 12a30 30 0 0 0 20 0M12 12v3"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 4v7h7"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  <symbol id="flask" viewBox="0 0 24 24"><path d="M8 3h8m-6 0v6l-6 9a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3l-6-9V3M7 14h10"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+</svg>
+<header>
+  <div class="wrap nav">
+    <div class="brand"><img src="/mark.svg" width="34" height="34" alt="">Job Agent</div>
+    <span class="product">Search Engine</span>
+    <nav aria-label="Режим поиска">
+      <button id="demo" aria-pressed="true"><svg><use href="#flask"/></svg>Demo</button>
+      <button id="live" aria-pressed="false"><svg><use href="#pulse"/></svg>Live</button>
+    </nav>
+    <button id="about" aria-label="Как это работает" title="Как это работает"><svg><use href="#help"/></svg></button>
+  </div>
+</header>
+<main class="wrap">
+  <div class="heading">
+    <h1>Поиск вакансий</h1>
+    <div class="scope"><i></i><span id="scope">Демо-данные</span></div>
+  </div>
+  <div class="layout">
+    <form id="filtersForm" class="panel">
+      <div class="row">
+        <h2><svg><use href="#filters"/></svg>Параметры</h2>
+        <button type="button" id="reset" class="quiet" title="Исходные параметры"><svg><use href="#refresh"/></svg>Сбросить</button>
+      </div>
+      <label class="field" id="presets">Шаблон поиска
+        <span class="select"><select id="preset" aria-label="Шаблон поиска"></select><svg><use href="#down"/></svg></span>
+      </label>
+      <fieldset><legend>Источники</legend>
+        <div id="sources"></div>
+        <details id="setup" hidden>
+          <summary>Как подключить источники</summary>
+          <div id="issues"></div>
+        </details>
+      </fieldset>
+      <fieldset><legend>Рынок</legend>
+        <div class="markets">
+          <label><input type="radio" name="market" value="ALL"><span>Все</span></label>
+          <label><input type="radio" name="market" value="INTERNATIONAL" checked><span>Международный</span></label>
+          <label><input type="radio" name="market" value="RU"><span>Россия</span></label>
+        </div>
+      </fieldset>
+      <label class="field">Дата публикации
+        <span class="select">
+          <select id="period" name="period">
+            <option value="">Без ограничения</option>
+            <option value="24">За 24 часа</option>
+            <option value="48">За 48 часов</option>
+            <option value="168">За неделю</option>
+          </select>
+          <svg><use href="#down"/></svg>
+        </span>
+      </label>
+      <small id="dateHint" hidden></small>
+      <div class="field">
+        <label for="include">Слова в названии</label>
+        <div class="terms" id="positive"><input id="include" maxlength="100" placeholder="+ Добавить фразу" autocomplete="off"></div>
+        <small id="termHint">Enter или запятая для добавления</small>
+      </div>
+      <div class="field">
+        <label for="exclude">Исключить</label>
+        <div class="terms" id="negative"><input id="exclude" maxlength="100" placeholder="+ Добавить слово" autocomplete="off"></div>
+      </div>
+      <p id="disclosure" hidden></p>
+      <p id="validation" role="alert" hidden></p>
+      <button id="submit" type="submit" disabled><svg><use href="#search"/></svg><span>Найти вакансии</span></button>
+    </form>
+    <section aria-label="Результаты поиска">
+      <div id="feedback" class="panel" role="status">Загружаем данные…</div>
+      <div id="output" hidden>
+        <div class="panel summary">
+          <div class="metrics">
+            <div><span class="tile"><svg><use href="#layers"/></svg></span><div>Проверено<strong id="count"></strong></div></div>
+            <div><span class="tile"><svg><use href="#target"/></svg></span><div>Совпадения<strong id="hits"></strong></div></div>
+            <div><span class="tile"><svg><use href="#copy"/></svg></span><div>Дубли<strong id="dupes"></strong></div></div>
+            <div><span class="tile"><svg><use href="#briefcase"/></svg></span><div>Вакансии<strong id="unique"></strong></div></div>
+          </div>
+          <details id="audit">
+            <summary><svg><use href="#pulse"/></svg><span>Отчёт о поиске</span><span id="elapsed"></span><svg><use href="#down"/></svg></summary>
+            <div id="breakdown"></div>
+          </details>
+        </div>
+        <p id="notice" role="status" hidden></p>
+        <div class="row resultbar">
+          <h2>Вакансии <span id="total"></span></h2>
+          <button id="save" class="secondary"><svg><use href="#export"/></svg>Скачать JSON</button>
+        </div>
+        <div id="cards" class="cards"></div>
+        <section id="unknownMarket" aria-labelledby="unknownHeading" hidden>
+          <div class="resultbar">
+            <h2 id="unknownHeading">Рынок не указан <span id="unknownTotal"></span></h2>
+            <p>Заголовки подходят под запрос. Страну найма уточните у работодателя.</p>
+          </div>
+          <div id="unknownCards" class="cards"></div>
+        </section>
+      </div>
+    </section>
+  </div>
+</main>
+<dialog id="guide">
+  <div class="row"><h2>Как работает поиск</h2><button aria-label="Закрыть" id="dismiss"><svg><use href="#close"/></svg></button></div>
+  <p><b>Demo</b> использует 17 тестовых публикаций. Попробуйте шаблон «Python · Россия», чтобы увидеть, как две публикации объединяются в одну вакансию.</p>
+  <p><b>Live</b> ищет сразу на всех отмеченных площадках. Запросы отправляются при нажатии «Найти вакансии». Если один источник не ответит, результаты остальных останутся доступны.</p>
+  <p><b>Remocate</b> читает один канал из remocate.json. Это категория каталога или еженедельный дайджест Gmail. Удалённая работа и переезд отмечены отдельно.</p>
+  <p>В режиме <b>«Все»</b> вакансии без указанной страны найма входят в основной список. При выборе конкретного рынка такие вакансии из Telegram и Remocate видны в разделе «Рынок не указан».</p>
+  <p><b>Период</b> отсчитывается от момента поиска. Для Telegram используется дата поста, для Himalayas — дата обновления, для HeadHunter и дайджеста Remocate — дата письма. Вакансии без индивидуальной даты видны только без ограничения по времени.</p>
+  <p>Достаточно одной фразы в названии. Любое слово или фраза из исключений убирает совпадение. В отчёте видны причины отсева и состояние источников.</p>
+  <p>JSON предназначен для личного использования. Не передавайте выгрузки третьим лицам. При остановке базы её содержимое удаляется.</p>
+</dialog>
+</body>
+</html>

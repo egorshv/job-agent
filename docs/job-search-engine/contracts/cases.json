@@ -1,0 +1,753 @@
+{
+  "fixture": "synthetic-v1",
+  "description": "Синтетический снимок. Рынок и связь публикаций уже проверены для теста. Все записи свежие, кроме явно отмеченных. Ожидания для различных запросов по одному снимку.",
+  "corpus_columns": [
+    "observation",
+    "job",
+    "provider",
+    "markets",
+    "title",
+    "freshness"
+  ],
+  "corpus": [
+    [
+      "01",
+      "J1",
+      "P03",
+      [
+        "RU"
+      ],
+      "Senior Python‑разработчик",
+      "FRESH"
+    ],
+    [
+      "02",
+      "J1",
+      "P14",
+      [
+        "RU"
+      ],
+      "Python Developer",
+      "FRESH"
+    ],
+    [
+      "03",
+      "J2",
+      "P03",
+      [
+        "RU"
+      ],
+      "Junior Python Developer",
+      "FRESH"
+    ],
+    [
+      "04",
+      "J3",
+      "P12",
+      [
+        "INTERNATIONAL"
+      ],
+      "Senior Python Backend Engineer",
+      "FRESH"
+    ],
+    [
+      "05",
+      "J4",
+      "P02",
+      [
+        "INTERNATIONAL"
+      ],
+      "International Backend Engineer",
+      "FRESH"
+    ],
+    [
+      "06",
+      "J5",
+      "P12",
+      [
+        "INTERNATIONAL"
+      ],
+      "Applied AI Engineer",
+      "FRESH"
+    ],
+    [
+      "07",
+      "J6",
+      "P12",
+      [
+        "INTERNATIONAL"
+      ],
+      "AI Backend Engineer",
+      "FRESH"
+    ],
+    [
+      "08",
+      "J7",
+      "P02",
+      [
+        "INTERNATIONAL"
+      ],
+      "Data Analyst / AI Engineer",
+      "FRESH"
+    ],
+    [
+      "09",
+      "J8",
+      "P03",
+      [
+        "RU"
+      ],
+      "Python Tech Lead",
+      "FRESH"
+    ],
+    [
+      "10",
+      "J9",
+      "P14",
+      [
+        "RU",
+        "INTERNATIONAL"
+      ],
+      "Lead Backend Engineer",
+      "FRESH"
+    ],
+    [
+      "11",
+      "J10",
+      "P14",
+      [],
+      "Технический лидер",
+      "FRESH"
+    ],
+    [
+      "12",
+      "J11",
+      "P03",
+      [
+        "RU"
+      ],
+      "Python Tech Lead",
+      "STALE"
+    ],
+    [
+      "13",
+      "J12",
+      "P02",
+      [
+        "INTERNATIONAL"
+      ],
+      "LLM Engineer",
+      "FRESH"
+    ],
+    [
+      "14",
+      "J13",
+      "P14",
+      [
+        "RU"
+      ],
+      "Дизайнер продуктов",
+      "FRESH"
+    ],
+    [
+      "15",
+      "J14",
+      "P02",
+      [
+        "INTERNATIONAL"
+      ],
+      "Distributed Systems Engineer",
+      "FRESH"
+    ],
+    [
+      "16",
+      "J15",
+      "P12",
+      [
+        "INTERNATIONAL"
+      ],
+      "Senior Python Engineer",
+      "FRESH"
+    ],
+    [
+      "17",
+      "J16",
+      "P03",
+      [
+        "RU"
+      ],
+      "Технический лидер QA",
+      "FRESH"
+    ]
+  ],
+  "runs": [
+    {
+      "id": "A",
+      "request": {
+        "market": "RU",
+        "title_keywords": [
+          "Python Developer",
+          "Python Backend Engineer",
+          "Python-разработчик",
+          "Backend-разработчик"
+        ],
+        "exclude_keywords": [
+          "Junior",
+          "Intern",
+          "Стажёр",
+          "QA"
+        ]
+      },
+      "match": [
+        "01",
+        "02"
+      ],
+      "jobs": [
+        "J1"
+      ]
+    },
+    {
+      "id": "B",
+      "request": {
+        "market": "INTERNATIONAL",
+        "title_keywords": [
+          "Senior Python Engineer",
+          "Python Backend Engineer",
+          "Backend Engineer"
+        ],
+        "exclude_keywords": [
+          "Junior",
+          "Intern",
+          "Frontend",
+          "QA"
+        ]
+      },
+      "match": [
+        "04",
+        "05",
+        "07",
+        "10",
+        "16"
+      ],
+      "jobs": [
+        "J3",
+        "J4",
+        "J6",
+        "J9",
+        "J15"
+      ]
+    },
+    {
+      "id": "C",
+      "request": {
+        "market": "INTERNATIONAL",
+        "title_keywords": [
+          "Applied AI Engineer",
+          "LLM Engineer",
+          "AI Backend Engineer",
+          "AI Engineer"
+        ],
+        "exclude_keywords": [
+          "Intern",
+          "Junior",
+          "Research Scientist",
+          "Data Analyst"
+        ]
+      },
+      "match": [
+        "06",
+        "07",
+        "13"
+      ],
+      "jobs": [
+        "J5",
+        "J6",
+        "J12"
+      ]
+    },
+    {
+      "id": "D",
+      "request": {
+        "market": "RU",
+        "title_keywords": [
+          "Python Tech Lead",
+          "Lead Backend Engineer",
+          "Backend Team Lead",
+          "Технический лидер"
+        ],
+        "exclude_keywords": [
+          "Frontend",
+          "QA"
+        ]
+      },
+      "match": [
+        "09",
+        "10"
+      ],
+      "jobs": [
+        "J8",
+        "J9"
+      ]
+    },
+    {
+      "id": "E",
+      "request": {
+        "market": "RU",
+        "title_keywords": [
+          "дизайнер"
+        ]
+      },
+      "match": [
+        "14"
+      ],
+      "jobs": [
+        "J13"
+      ]
+    },
+    {
+      "id": "F",
+      "request": {
+        "market": "INTERNATIONAL",
+        "title_keywords": [
+          "Distributed Systems Engineer"
+        ]
+      },
+      "match": [
+        "15"
+      ],
+      "jobs": [
+        "J14"
+      ]
+    }
+  ],
+  "case_columns": [
+    "request",
+    "title",
+    "expected"
+  ],
+  "title_cases": [
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Ｂａｃｋｅｎｄ",
+          "backend"
+        ],
+        "exclude_keywords": []
+      },
+      "Backend Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Python Разработчик"
+        ]
+      },
+      "Senior PYTHON—разработчик",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Backend Engineer"
+        ]
+      },
+      "Senior Backend / Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Backend Engineer"
+        ]
+      },
+      "Backend Platform Engineer",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "AI"
+        ]
+      },
+      "Rails Engineer",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "AI"
+        ]
+      },
+      "AI_ML Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Backend Engineer"
+        ],
+        "exclude_keywords": [
+          "Intern"
+        ]
+      },
+      "International Backend Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Backend Engineer"
+        ],
+        "exclude_keywords": [
+          "QA"
+        ]
+      },
+      "QA Backend Engineer",
+      "EXCLUDED"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "C"
+        ]
+      },
+      "C++ Developer",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "C#"
+        ]
+      },
+      "C++ Developer",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "C++"
+        ]
+      },
+      "Senior C++ Developer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          ".NET"
+        ]
+      },
+      ".NET Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "NET"
+        ]
+      },
+      ".NET Engineer",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Node.js"
+        ]
+      },
+      "Node.js / Backend",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Стажер"
+        ]
+      },
+      "Стажёр",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Backend\tEngineer"
+        ]
+      },
+      "BACKEND   Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "QA"
+        ]
+      },
+      "Product Manager",
+      "NO_INCLUDE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Backend",
+          "Senior Python"
+        ],
+        "exclude_keywords": [
+          "Python"
+        ]
+      },
+      "Backend Engineer",
+      "MATCH"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "Senior Python"
+        ],
+        "exclude_keywords": [
+          "Python"
+        ]
+      },
+      "Senior Python Engineer",
+      "UNSATISFIABLE"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "---"
+        ]
+      },
+      "Developer",
+      "INVALID_TERM"
+    ],
+    [
+      {
+        "market": "RU",
+        "title_keywords": [
+          "AI​Engineer"
+        ]
+      },
+      "AI Engineer",
+      "INVALID_TERM"
+    ]
+  ],
+  "invalid_structure": [
+    {},
+    {
+      "market": "RU",
+      "title_keywords": []
+    },
+    {
+      "market": "RU",
+      "title_keywords": [
+        "  "
+      ]
+    },
+    {
+      "market": "RU",
+      "title_keywords": [
+        "Backend",
+        null
+      ]
+    },
+    {
+      "market": "RU",
+      "title_keywords": [
+        1
+      ]
+    },
+    {
+      "market": "RU",
+      "title_keywords": [
+        "Backend"
+      ],
+      "exclude_keywords": [],
+      "extra": true
+    },
+    {
+      "market": "RU",
+      "title_keywords": [
+        "test"
+      ],
+      "exclude_keywords": null
+    },
+    {
+      "market": "WORLD",
+      "title_keywords": [
+        "test"
+      ]
+    },
+    {
+      "market": [
+        "RU",
+        "INTERNATIONAL"
+      ],
+      "title_keywords": [
+        "test"
+      ]
+    },
+    {
+      "market": "RU",
+      "title_keywords": "Backend"
+    }
+  ],
+  "metrics_case": {
+    "request": {
+      "market": "RU",
+      "title_keywords": [
+        "Backend Engineer"
+      ],
+      "exclude_keywords": [
+        "QA"
+      ]
+    },
+    "delivery_columns": [
+      "provider",
+      "source_job_id",
+      "job",
+      "markets",
+      "title",
+      "freshness"
+    ],
+    "deliveries": [
+      [
+        "P03",
+        "1",
+        "X",
+        [
+          "RU"
+        ],
+        "Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P03",
+        "1",
+        "X",
+        [
+          "RU"
+        ],
+        "Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P14",
+        "8",
+        "X",
+        [
+          "RU"
+        ],
+        "Senior Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P03",
+        "2",
+        "Y",
+        [
+          "RU"
+        ],
+        "Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P14",
+        "3",
+        "Z",
+        [
+          "RU"
+        ],
+        "Backend Engineer",
+        "STALE"
+      ],
+      [
+        "P03",
+        "4",
+        "T",
+        [],
+        "Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P14",
+        "5",
+        "U",
+        [
+          "INTERNATIONAL"
+        ],
+        "Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P14",
+        "6",
+        "V",
+        [
+          "RU"
+        ],
+        "Frontend Engineer",
+        "FRESH"
+      ],
+      [
+        "P14",
+        "7",
+        "W",
+        [
+          "RU"
+        ],
+        "QA Backend Engineer",
+        "FRESH"
+      ],
+      [
+        "P14",
+        "9",
+        null,
+        [
+          "RU"
+        ],
+        null,
+        "FRESH"
+      ]
+    ],
+    "expected": {
+      "received": 10,
+      "invalid": 1,
+      "normalized": 9,
+      "snapshot": 8,
+      "STALE": 1,
+      "MARKET_UNKNOWN": 1,
+      "OTHER_MARKET": 1,
+      "NO_INCLUDE": 1,
+      "EXCLUDED": 1,
+      "MATCH": 3,
+      "title_hits": 4,
+      "duplicates": 1,
+      "unique": 2,
+      "exclusive": {
+        "P03": 1,
+        "P14": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+**
+!pyproject.toml
+!uv.lock
+!docs/job-search-engine/contracts/**
+!src/search_engine/**
+!migrations/**
+**/__pycache__
+**/*.pyc
+src/search_engine/ports/contracts

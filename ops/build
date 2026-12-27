@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build from committed files only. Neither .git nor local secrets reach the daemon.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ref=${1:-HEAD}
+tag=${SE_IMAGE:?set SE_IMAGE to a private local image tag}
+context=$(mktemp -d)
+trap 'rm -rf -- "$context"' EXIT
+git archive "$ref" src docs config migrations pyproject.toml uv.lock | tar -x -C "$context"
+mkdir "$context/ops"
+cp Dockerfile "$context/"
+cp ops/admin.py "$context/ops/"
+(
+  cd "$context"
+  uv export --no-dev --locked --no-emit-project --format requirements.txt > requirements.txt
+  uv pip install --quiet --python 3.12 --require-hashes --no-deps --only-binary=:all: \
+    --link-mode copy --target vendor -r requirements.txt
+)
+chmod -R a+rX "$context"
+docker build --network=none --label "org.opencontainers.image.revision=$(git rev-parse "$ref")" \
+  -t "$tag" "$context"

@@ -1,0 +1,29 @@
+name: Search Engine
+on:
+  push:
+    branches: [feature/search-engine, 'se/**']
+  pull_request:
+    branches: [feature/search-engine]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: se_test_ci
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 4s --health-retries 10
+    env:
+      SEARCH_TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:5432/se_test_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.9'
+      - run: uv sync --locked
+      - run: uv run --offline --frozen pytest -q
+      - run: uv run --offline --frozen ruff check src tests
