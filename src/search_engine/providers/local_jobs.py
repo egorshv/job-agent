@@ -276,9 +276,9 @@ def _digest(mime, body):
     return jobs
 
 
-def read_mail(http, cursor, access, token, *, check_access=None):
+def read_mail(http, cursor, access, token, *, check_access=None, history=DAILY_DIGEST):
     weekly = http.route.provider_id == "P13"
-    window = WEEKLY_DIGEST if weekly else DAILY_DIGEST
+    window = WEEKLY_DIGEST if weekly else history
     end = http.authorize(remocate.FIELDS if weekly else _FIELDS)
     client = Gmail(
         http,

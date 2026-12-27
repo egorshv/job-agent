@@ -52,15 +52,32 @@
       <label class="field" id="presets">Шаблон поиска
         <span class="select"><select id="preset" aria-label="Шаблон поиска"></select><svg><use href="#down"/></svg></span>
       </label>
-      <label class="field" id="liveSource" hidden>Источник вакансий
-        <span class="select"><select id="provider" aria-label="Источник вакансий"></select><svg><use href="#down"/></svg></span>
-      </label>
+      <fieldset><legend>Источники</legend>
+        <div id="sources"></div>
+        <details id="setup" hidden>
+          <summary>Как подключить источники</summary>
+          <div id="issues"></div>
+        </details>
+      </fieldset>
       <fieldset><legend>Рынок</legend>
         <div class="markets">
-          <label><input type="radio" name="market" value="INTERNATIONAL" checked><span><svg><use href="#globe"/></svg>Международный</span></label>
+          <label><input type="radio" name="market" value="ALL"><span>Все</span></label>
+          <label><input type="radio" name="market" value="INTERNATIONAL" checked><span>Международный</span></label>
           <label><input type="radio" name="market" value="RU"><span>Россия</span></label>
         </div>
       </fieldset>
+      <label class="field">Дата публикации
+        <span class="select">
+          <select id="period" name="period">
+            <option value="">Без ограничения</option>
+            <option value="24">За 24 часа</option>
+            <option value="48">За 48 часов</option>
+            <option value="168">За неделю</option>
+          </select>
+          <svg><use href="#down"/></svg>
+        </span>
+      </label>
+      <small id="dateHint" hidden></small>
       <div class="field">
         <label for="include">Слова в названии</label>
         <div class="terms" id="positive"><input id="include" maxlength="100" placeholder="+ Добавить фразу" autocomplete="off"></div>
@@ -70,7 +87,6 @@
         <label for="exclude">Исключить</label>
         <div class="terms" id="negative"><input id="exclude" maxlength="100" placeholder="+ Добавить слово" autocomplete="off"></div>
       </div>
-      <fieldset id="demoSources"><legend>Источники</legend><div id="sources"></div></fieldset>
       <p id="disclosure" hidden></p>
       <p id="validation" role="alert" hidden></p>
       <button id="submit" type="submit" disabled><svg><use href="#search"/></svg><span>Найти вакансии</span></button>
@@ -110,9 +126,10 @@
 <dialog id="guide">
   <div class="row"><h2>Как работает поиск</h2><button aria-label="Закрыть" id="dismiss"><svg><use href="#close"/></svg></button></div>
   <p><b>Demo</b> использует 17 тестовых публикаций. Попробуйте шаблон «Python · Россия», чтобы увидеть, как две публикации объединяются в одну вакансию.</p>
-  <p><b>Live</b> проверяет один источник за запуск. Выберите площадку, отредактируйте фразы и нажмите кнопку поиска. У каждой площадки свой кеш и очередь. При смене источника восстанавливаются его начальные параметры.</p>
-  <p><b>Telegram</b> проверяет публичные каналы из локального файла telegram.json. В основном списке показаны вакансии для выбранного рынка. Если по публикации нельзя определить страну найма, совпадения по заголовку появляются ниже в разделе «Рынок не указан».</p>
-  <p><b>Remocate</b> читает один канал из remocate.json. Это категория каталога или еженедельный дайджест Gmail. Удалённая работа и переезд отмечены отдельно. Вакансии без подтверждённого рынка также видны в разделе «Рынок не указан».</p>
+  <p><b>Live</b> ищет сразу на всех отмеченных площадках. Запросы отправляются при нажатии «Найти вакансии». Если один источник не ответит, результаты остальных останутся доступны.</p>
+  <p><b>Remocate</b> читает один канал из remocate.json. Это категория каталога или еженедельный дайджест Gmail. Удалённая работа и переезд отмечены отдельно.</p>
+  <p>В режиме <b>«Все»</b> вакансии без указанной страны найма входят в основной список. При выборе конкретного рынка такие вакансии из Telegram и Remocate видны в разделе «Рынок не указан».</p>
+  <p><b>Период</b> отсчитывается от момента поиска. Для Telegram используется дата поста, для Himalayas — дата обновления, для HeadHunter и дайджеста Remocate — дата письма. Вакансии без индивидуальной даты видны только без ограничения по времени.</p>
   <p>Достаточно одной фразы в названии. Любое слово или фраза из исключений убирает совпадение. В отчёте видны причины отсева и состояние источников.</p>
   <p>JSON предназначен для личного использования. Не передавайте выгрузки третьим лицам. При остановке базы её содержимое удаляется.</p>
 </dialog>

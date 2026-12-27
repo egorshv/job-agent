@@ -592,6 +592,11 @@ def test_remocate_catalog_pages_cache_and_markets(engine, access, monkeypatch):
         assert items["Orbit"]["relocation_required"] is True
         assert items["Orbit"]["job_location"] == "Poland"
         assert items["Orbit"]["work_format"] is None and len(calls) == 2
+        assert items["Orbit"]["date"] is None
+        query = body("P13") | {"market": "ALL", "published_within_hours": 168}
+        filtered = check.api(check.api("live/runs", query)["path"])
+        assert not filtered["items"] and filtered["stats"]["reasons"]["DATE_UNKNOWN"] == 5
+        assert len(calls) == 2
         with engine.connect() as conn:
             assert json.loads(conn.scalar(sa.select(t.checkpoint.c.cursor))) == {
                 "pages": [1, 2],
@@ -656,6 +661,34 @@ def test_remocate_weekly_mail_window_checkpoint_and_isolation(engine, access, mo
         with engine.connect() as conn:
             saved = str(conn.scalars(sa.select(t.observation.c.body)).all())
             assert not any(key in saved for key in ("mail-id", "private-value", "hh.ru"))
+
+
+def test_remocate_and_hh_filter_by_receipt_and_share_results(engine, second_engine, access):
+    configure(access, "P03")
+    configure(access, "P13", channel="EMAIL")
+    digest = Mail("remocate.app", "jobs/remocate")
+    digest.received -= timedelta(days=5)
+    digest.html = '<a href="https://www.remocate.app/jobs/dev">Python Developer</a>'
+    hh = live_service(engine, provider="P03", transport=httpx.MockTransport(Mail()))
+    remocate = live_service(second_engine, provider="P13", transport=httpx.MockTransport(digest))
+    with ui({"live_p03": hh, "live_p13": remocate}) as client:
+        query = body("P03") | {"sources": ["P13", "P03"], "market": "ALL"}
+
+        def search(hours):
+            payload = query | {"published_within_hours": hours}
+            path = client.post("/api/live/runs", json=payload).json()["path"]
+            assert hh.work_once() and remocate.work_once()
+            return client.get("/api/" + path).json()
+
+        day = search(24)
+        assert [i["sources"] for i in day["items"]] == [["P03"]]
+        assert day["stats"]["reasons"]["OUTSIDE_PERIOD"] == 1
+        week = search(168)
+        assert [i["sources"] for i in week["items"]] == [["P03"], ["P13"]]
+        assert not week["unknown_market_items"]
+        assert week["items"][1]["date_kind"] == "received"
+        assert week["details"]["P13"]["stats"]["window_days"] == 7
+        assert week["details"]["P13"]["stats"]["attempts"] == 0
 
 
 @pytest.mark.parametrize("code", ["MAIL_SKIPPED", "LABEL_UNAVAILABLE", "TEMPLATE_DRIFT"])
@@ -735,3 +768,128 @@ def test_remocate_failed_refresh_keeps_previous_catalog(engine, access, monkeypa
         assert "REMOCATE_FORMAT" in result["warnings"]
         with engine.connect() as conn:
             assert conn.scalar(sa.select(t.checkpoint.c.revision)) == 1
+
+
+def test_live_combines_isolated_queues_periods_and_partial_results(engine, second_engine, access):
+    config = configure(access, "TG", channels=["job_python"])
+    calls = []
+    base = now()
+    guid = "https://himalayas.app/companies/example/jobs/python"
+    listing = {
+        "guid": guid,
+        "applicationLink": guid + "?utm_source=api",
+        "companyName": "Example",
+        "title": "Python Engineer",
+        "locationRestrictions": ["Ireland"],
+        "pubDate": int((base - timedelta(hours=28)).timestamp()),
+        "expiryDate": int((base + timedelta(hours=2)).timestamp()),
+    }
+
+    def respond(req):
+        calls.append(req.url.host)
+        if req.url.host == "t.me":
+            html = "".join(
+                post("job_python", i, title, base - timedelta(hours=age))
+                for i, (title, age) in enumerate(
+                    [
+                        ("Python Engineer<br>Найм: РФ", 1),
+                        ("Python Developer", 30),
+                        ("Python Developer<br>Hiring: Worldwide", 90),
+                        ("Python Engineer", 170),
+                        ("Junior Python Developer", 10),
+                    ],
+                    1,
+                )
+            )
+            return httpx.Response(200, html=html)
+        assert req.url.host == "himalayas.app"
+        if req.url.path.endswith("/search"):
+            if req.url.params["q"] == "developer":
+                raise httpx.ConnectError("offline")
+            if req.url.params["q"] == "engineer":
+                return httpx.Response(200, json={"jobs": [{}]})
+            assert "worldwide" not in req.url.params
+            return httpx.Response(200, json={"jobs": [listing]})
+        return httpx.Response(200, json={"job": listing})
+
+    transport = httpx.MockTransport(respond)
+    public = live_service(engine, transport=transport)
+    telegram = live_service(second_engine, provider="TG", transport=transport)
+    query = body("TG") | {
+        "market": "ALL",
+        "sources": ["P12", "TG"],
+        "public_read": True,
+        "exclude_keywords": ["Junior"],
+    }
+    with ui({"live": public, "live_tg": telegram}) as client:
+
+        def search(hours, **extra):
+            response = client.post(
+                "/api/live/runs", json=query | {"published_within_hours": hours} | extra
+            )
+            assert response.status_code == 202, response.text
+            path = "/api/" + response.json()["path"]
+            assert public.work_once()
+            assert client.get(path).json()["status"] == "WAITING"
+            assert telegram.work_once()
+            result = client.get(path).json()
+            assert result["stats"]["unique"] == len(result["items"])
+            return path, result
+
+        assert not calls
+        _, day = search(24)
+        assert [i["markets"] for i in day["items"]] == [["RU"]]
+        assert day["stats"]["attempts"] == len(calls) == 3
+        _, two_days = search(48)
+        assert [i["date_kind"] for i in two_days["items"]] == ["published", "updated", "published"]
+        assert two_days["stats"]["attempts"] == 0
+        assert two_days["stats"]["reasons"]["EXCLUDED"] == 1
+        assert not two_days["unknown_market_items"]
+        assert two_days["items"][1]["markets"] == []
+        assert two_days["items"][1]["url"] == listing["applicationLink"]
+        path, week = search(168)
+        assert len(week["items"]) == 4
+        assert week["items"][-1]["markets"] == ["INTERNATIONAL"]
+        assert calls.count("t.me") == calls.count("himalayas.app") == 2
+        _, partial = search(168, title_keywords=["Developer"])
+        assert partial["status"] == "PARTIAL"
+        assert partial["providers"]["P12"] == "failed"
+        assert "NETWORK_ERROR" in partial["details"]["P12"]["warnings"]
+        assert len(partial["items"]) == 2
+        assert all(i["sources"] == ["TG"] for i in partial["items"])
+        _, invalid = search(168, title_keywords=["Engineer"])
+        assert invalid["stats"]["invalid"] == 1
+        assert invalid["stats"]["unique"] == invalid["stats"]["MATCH"] == 1
+        assert invalid["items"][0]["sources"] == ["TG"]
+        assert "SCHEMA_ERROR" in invalid["details"]["P12"]["warnings"]
+
+        config.unlink()
+        revoked = client.get(path).json()
+        assert revoked["status"] == "PARTIAL"
+        assert [i["sources"] for i in revoked["items"]] == [["P12"]]
+        assert "CONFIG_REQUIRED" in revoked["warnings"]
+        assert client.post("/api/live/runs", json=query).status_code == 409
+        assert not public.work_once()
+
+
+def test_feed_stamp_is_not_a_publication_date(engine, access, monkeypatch):
+    configure(access, "P14")
+    with pilot(engine, "P14", lambda _: feed(job(1)), monkeypatch) as search:
+        assert search()["items"][0]["date"] is None
+        query = body("P14") | {"published_within_hours": 168}
+        result = check.api(check.api("live/runs", query)["path"])
+        assert result["items"] == []
+        assert result["stats"]["reasons"]["DATE_UNKNOWN"] == 1
+
+
+def test_weekly_mail_backfill_uses_receipt_time(engine, access, monkeypatch):
+    configure(access, "P03")
+    mail = Mail()
+    mail.received = now() - timedelta(days=5)
+    with pilot(engine, "P03", mail, monkeypatch) as search:
+        assert not search()["items"]
+        query = body("P03") | {"published_within_hours": 168}
+        result = check.api(check.api("live/runs", query)["path"])
+        (item,) = result["items"]
+        assert item["date_kind"] == "received"
+        assert item["date"] == item["checked_at"]

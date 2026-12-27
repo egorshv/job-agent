@@ -42,21 +42,21 @@ LIVE = {
         "Himalayas",
         "INTERNATIONAL",
         ("Engineer",),
-        "До трёх фраз отправятся в Himalayas. По первой странице каждой фразы проверяем до 12 карточек Worldwide. Кеш запроса — 14 минут.",
+        "В Himalayas отправятся до трёх поисковых фраз. Проверим до 12 карточек с первых страниц.",
     ),
     "P14": Pilot(
         "remote-job",
         "Remote-job.ru",
         "RU",
         ("Python", "разработчик", "программист"),
-        "Поиск по согласованной XML-выгрузке. Фразы остаются на компьютере. Источник охватывает только часть каталога. Наличие в фиде не гарантирует, что вакансия ещё открыта.",
+        "Remote-job.ru охватывает часть каталога из XML-выгрузки.",
     ),
     "P03": Pilot(
         "hh",
         "HeadHunter",
         "RU",
         ("Python", "разработчик", "программист"),
-        "Поиск по письмам автопоиска HH за последние 48 часов в метке jobs/hh. Фразы остаются на компьютере и не меняют подписку. Открытость вакансий не проверяется.",
+        "Для HeadHunter проверим письма с меткой jobs/hh без изменения подписки.",
     ),
     "P13": Pilot(
         "remocate",
@@ -71,7 +71,7 @@ LIVE = {
         "Telegram",
         "RU",
         ("Python", "разработчик", "программист"),
-        "Публичные каналы за последние 48 часов. Поиск по заголовкам выполняется локально. Выберите рынок найма. Ссылка ведёт на публикацию в Telegram.",
+        "В Telegram проверим публикации из настроенных публичных каналов.",
         selectable_market=True,
     ),
 }
@@ -256,6 +256,9 @@ def describe(services):
             "title_keywords": spec.terms,
             "info": _info(services, pid, spec),
             "selectable_market": spec.selectable_market,
+            "channel": services[service_key(pid)].ingestion.permits.route.channel
+            if pid == "P13" and service_key(pid) in services
+            else None,
             "config_file": spec.key + ".json" if pid != "P12" else None,
             "issue": readiness(services, pid),
             "minutes": int(services[service_key(pid)].ingestion.interval.total_seconds() / 60)

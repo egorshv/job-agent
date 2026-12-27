@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 type Market = Literal["RU", "INTERNATIONAL"]
+type MarketFilter = Market | Literal["ALL"]
+type PublicationHours = Literal[24, 48, 168]
 # TG is a local collection only. The v1 delivery schema still accepts P01–P15.
 type Provider = Annotated[str, Field(pattern=r"^(P(0[1-9]|1[0-5])|TG)$")]
 type Channel = Literal["REST", "WEBHOOK", "EMAIL", "XML", "RSS", "HTML", "BROWSER"]
@@ -36,7 +38,8 @@ class Record(BaseModel):
 class Query(Record):
     """Normalized terms point back to all corresponding zero-based request indices."""
 
-    market: Market
+    market: MarketFilter
+    published_within_hours: PublicationHours | None = None
     title_keywords: tuple[str, ...] = Field(min_length=1)
     exclude_keywords: tuple[str, ...] = ()
     title_indices: tuple[tuple[int, ...], ...] = ()
@@ -86,6 +89,7 @@ class Plan(Record):
     selected: bool = False
     coverage: Literal["DECLARED_SCOPE", "LIMITED", "NONE"] = "NONE"
     phrases: tuple[str, ...] = ()
+    fetch_scope: Literal["all_markets", "week"] | None = None
     warnings: tuple[str, ...] = ()
 
 
@@ -179,6 +183,8 @@ class Evidence(Record):
         "CLOSED",
         "STALE",
         "FRESHNESS_UNKNOWN",
+        "DATE_UNKNOWN",
+        "OUTSIDE_PERIOD",
         "MARKET_UNKNOWN",
         "OTHER_MARKET",
         "NO_INCLUDE",

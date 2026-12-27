@@ -16,6 +16,7 @@ from search_engine.bootstrap.access import Credentials
 from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import Permits
 from search_engine.bootstrap.scheduled import ScheduledRead
+from search_engine.domain.freshness import DAILY_DIGEST, WEEKLY_DIGEST
 from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
@@ -46,6 +47,7 @@ CASES = json.loads(
     )
 )
 SOURCES = {"P12": "Himalayas", "P02": "Hirify", "P03": "HeadHunter", "P14": "Remote-job.ru"}
+DEMO_AGES_HOURS = (6, 30, 72, 144, 192)
 ROUTES = {
     p: Route(provider_id=p, channel=c, policy_revision="synthetic-v1")
     for p, c in {"P12": "REST", "P02": "REST", "P03": "EMAIL", "P14": "XML"}.items()
@@ -83,11 +85,12 @@ def demo_service(db):
             company_name=COMPANIES[int(job[1:]) - 1],
             job_market=tuple(markets),
             market_reason="EXPLICIT_HIRING_COUNTRY" if markets else "NO_EVIDENCE",
+            published_at=at - timedelta(hours=DEMO_AGES_HOURS[index % len(DEMO_AGES_HOURS)]),
             collected_at=at,
             valid_until=at + timedelta(days=365) if fresh == "FRESH" else at,
             retain_until=at + timedelta(days=365),
         )
-        for key, job, provider, markets, title, fresh in CASES["corpus"]
+        for index, (key, job, provider, markets, title, fresh) in enumerate(CASES["corpus"])
     ]
     seed(db, "demo", rows, at, policy)
     return Service(
@@ -179,13 +182,16 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             if configured(provider).revision() != route.policy_revision:
                 raise Fault("RESTART_REQUIRED")
 
-        def read(http, cursor):
+        def read(http, cursor, fetch_scope):
             # A queued job must not use credentials from a changed configuration.
             check_access()
             if provider == "P14":
                 return read_feed(http, cursor, access)
+            history = WEEKLY_DIGEST if fetch_scope == "week" else DAILY_DIGEST
             if provider == "TG":
-                return read_telegram(http, cursor, access, check_access=check_access)
+                return read_telegram(
+                    http, cursor, access, check_access=check_access, history=history
+                )
             if isinstance(access, RemocateCatalog):
                 return read_catalog(http, access, check_access=check_access)
             credential = token()
@@ -195,7 +201,9 @@ def live_service(db, *, provider="P12", transport=None, access=None):
                 if token() != credential:
                     raise Fault("GMAIL_TOKEN_REQUIRED")
 
-            return read_mail(http, cursor, access, credential, check_access=check_mail_access)
+            return read_mail(
+                http, cursor, access, credential, check_access=check_mail_access, history=history
+            )
 
         ingestion = ScheduledRead(
             db,

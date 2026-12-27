@@ -37,6 +37,9 @@ class ScheduledRead:
         ):
             return ()
         scope = "feed" if self.feed else sha256(json.dumps(sorted(phrases)).encode()).hexdigest()
+        fetch_scope = refresh[0].fetch_scope
+        if fetch_scope:
+            scope = f"{scope}:{fetch_scope}"
         scheduler = Scheduler(self.db, policy, self.clock)
         ticket = scheduler.acquire(owner, r, account, scope, interval=self.interval)
         if ticket is None:
@@ -88,7 +91,7 @@ class ScheduledRead:
                 retries=0 if self.interactive else 2,
             ) as http:
                 attempts = http.attempts
-                batch = self.read(http, cursor if self.feed else phrases)
+                batch = self.read(http, cursor if self.feed else phrases, fetch_scope)
             page = Page(
                 route=r,
                 account_ref=account,

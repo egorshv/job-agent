@@ -79,6 +79,26 @@ def test_stand_demo_presets_and_isolation(engine):
         assert client.post("/api/demo/runs", json=REQUEST).status_code == 422
 
 
+def test_demo_all_markets_and_periods_apply_to_worker_and_cards(engine):
+    service = demo_service(engine)
+    query = {"market": "ALL", "title_keywords": ["Engineer", "лидер"], "sources": list(SOURCES)}
+    with ui("demo", service) as client:
+        _, full = run(client, service, "demo", query)
+        assert any(not card["markets"] for card in full["items"])
+        assert full["stats"]["reasons"]["MARKET_UNKNOWN"] == 0
+        counts = []
+        for hours in (24, 48, 168):
+            _, result = run(client, service, "demo", query | {"published_within_hours": hours})
+            stats = result["stats"]
+            cutoff = datetime.fromisoformat(stats["as_of"]) - timedelta(hours=hours)
+            assert stats["unique"] == len(result["items"])
+            assert stats["snapshot"] == sum(stats["reasons"].values())
+            assert stats["reasons"]["OUTSIDE_PERIOD"] > 0
+            assert all(datetime.fromisoformat(i["date"]) > cutoff for i in result["items"])
+            counts.append(stats["unique"])
+        assert 0 < counts[0] < counts[1] < counts[2] < full["stats"]["unique"]
+
+
 def test_stand_confirmed_jobs_cache_and_expiry(engine):
     calls = []
     listing = card("backend")
@@ -135,6 +155,11 @@ def test_public_route_requires_deliberate_local_post(engine):
             {"market": "RU"},
             {"sources": ["P03"]},
             {"sources": []},
+            {"sources": ["P12", "P12"]},
+            {"sources": ["P12", "TG"]},
+            {"published_within_hours": "24"},
+            {"published_within_hours": 72},
+            {"market": "WORLD"},
             {"title_keywords": ["a", "b", "c", "d"]},
             {"url": "other"},
             {"exclude_keywords": ["engineer"]},

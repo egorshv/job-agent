@@ -8,13 +8,13 @@ from search_engine.providers.himalayas import Himalayas
 
 class LiveSearch(ScheduledRead):
     def __init__(self, db, permits, clock, token=None, *, transport=None, interactive=False):
-        def read(http, phrases):
+        def read(http, phrases, fetch_scope):
             return Himalayas(
                 http,
                 token=token,
                 max_pages=permits.pages,
                 verify_status=True,
-                worldwide=interactive,
+                worldwide=interactive and fetch_scope != "all_markets",
                 max_checks=12 if interactive else None,
             ).search(phrases)
 

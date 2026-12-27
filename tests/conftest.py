@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
@@ -7,8 +8,8 @@ import sqlalchemy as sa
 from search_engine.storage import migrate
 
 
-@pytest.fixture
-def blank_engine():
+@contextmanager
+def isolated_database():
     """Only create and drop a fresh private schema in an explicit local test DB."""
     url = os.getenv("SEARCH_TEST_DATABASE_URL")
     if not url:
@@ -34,6 +35,20 @@ def blank_engine():
         with admin.begin() as conn:
             conn.execute(sa.schema.DropSchema(schema, cascade=True))
         admin.dispose()
+
+
+@pytest.fixture
+def blank_engine():
+    with isolated_database() as db:
+        yield db
+
+
+@pytest.fixture
+def second_engine():
+    """An independent Live source with its own queue and budget."""
+    with isolated_database() as db:
+        migrate(db)
+        yield db
 
 
 @pytest.fixture

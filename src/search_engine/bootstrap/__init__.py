@@ -74,6 +74,11 @@ class Service:
 
     def submit(self, owner, payload, mode="auto", snapshot_id=None, key=None):
         query = self.search.normalize(payload)
+        return self.submit_normalized(owner, payload, query, mode, snapshot_id, key)
+
+    def submit_normalized(
+        self, owner, payload, query, mode="auto", snapshot_id=None, key=None, *, run_id=None
+    ):
         if mode not in ("auto", "fresh", "local") or (snapshot_id and mode == "fresh"):
             raise Problem(422, "INVALID_MODE", "X-Refresh-Mode")
         if key is not None and (
@@ -87,7 +92,7 @@ class Service:
                 [payload, mode, str(snapshot_id)], sort_keys=True, separators=(",", ":")
             ).encode()
         ).hexdigest()
-        run_id = uuid4()
+        run_id = run_id or uuid4()
         at = self.clock()
         # One writer per (owner, key). The unique constraint also fences competing callers.
         with self.db.begin() as conn:
