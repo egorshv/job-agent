@@ -20,8 +20,8 @@ from search_engine.domain.freshness import DAILY_DIGEST, WEEKLY_DIGEST
 from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
+from search_engine.providers.career_boards import BOARD_INTERVAL, read_boards
 from search_engine.providers.career_boards import FIELDS as BOARD_FIELDS
-from search_engine.providers.career_boards import read_boards
 from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.himalayas import FIELDS as HIMALAYAS_FIELDS
 from search_engine.providers.local_jobs import read_feed, read_mail
@@ -184,7 +184,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         elif provider in CAREER_BOARDS:
             # Eight boards, up to three pages each, six refreshes a day.
             limits = LocalLimits(route, grants, 24, 144)
-            interval = timedelta(hours=4)
+            interval = BOARD_INTERVAL
         elif isinstance(access, RemocateCatalog):
             limits = LocalLimits(route, grants, access.max_pages, 2 * access.max_pages)
             interval = timedelta(hours=12)
@@ -230,6 +230,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             interval=interval,
             transport=transport,
             feed=True,
+            board_approval_end=access.approved_until if provider in CAREER_BOARDS else None,
         )
     return Service(
         db,

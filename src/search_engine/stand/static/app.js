@@ -336,6 +336,9 @@ function sourceNotice(id, {stats, status, warnings}) {
   if (skipped.length) notes.push('Пропущены каналы № '+skipped.join(', ')+' из telegram.json.');
   const boards = warnings.filter(w=>w.startsWith('BOARD_SKIPPED_')).map(w=>Number(w.slice(14))).sort((a,b)=>a-b);
   if (boards.length) notes.push('Пропущены компании № '+boards.join(', ')+' из '+settings.live[id].config_file+'.');
+  if (['P16','P17','P18'].includes(id) && warnings.includes('ACCESS_DENIED')) {
+    notes.push('Запросы остановлены. Проверьте права на чтение и обновите разрешение в профиле.');
+  }
   return notes.length ? providerName(id)+' · '+notes.join(' ') : '';
 }
 function render(result, path, token) {

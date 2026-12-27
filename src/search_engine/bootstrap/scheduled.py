@@ -1,7 +1,7 @@
 """Shared publication path for bounded searches, XML and mail subscriptions."""
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from time import monotonic, sleep
 
@@ -18,11 +18,38 @@ class ScheduledRead:
     """Run a single provider-specific read under one lease and account budget."""
 
     def __init__(
-        self, db, permits, clock, *, read, interval, feed=False, transport=None, interactive=True
+        self,
+        db,
+        permits,
+        clock,
+        *,
+        read,
+        interval,
+        feed=False,
+        transport=None,
+        interactive=True,
+        board_approval_end: datetime | None = None,
     ):
         self.db, self.permits, self.clock = db, permits, clock
         self.read, self.interval, self.feed = read, interval, feed
         self.transport, self.interactive = transport, interactive
+        self.board_approval_end = board_approval_end
+
+    def _next_allowed_at(self, exc):
+        # Board schedules are scoped to the exact profile revision. Persist a
+        # refusal until that approval ends, even across application restarts.
+        end = self.board_approval_end
+        if end is None or not isinstance(exc, Fault):
+            return None
+        if exc.code == "ACCESS_DENIED":
+            return end
+        if exc.retry_after is not None:
+            now = self.clock()
+            # Retry-After is untrusted and can exceed datetime's range.
+            if exc.retry_after >= (end - now).total_seconds():
+                return end
+            return now + timedelta(seconds=exc.retry_after)
+        return None
 
     def refresh(self, owner, plans, at, policy):
         r = self.permits.route
@@ -113,7 +140,7 @@ class ScheduledRead:
                 if isinstance(exc, PermissionError)
                 else "SCHEMA_ERROR"
             )
-            scheduler.fail(ticket, code)
+            scheduler.fail(ticket, code, next_allowed_at=self._next_allowed_at(exc))
             return (
                 IngestFacts(
                     ingest_id=ticket.ingest_id,
