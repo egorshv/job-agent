@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from search_engine.stand import check, create_app, sources
 from search_engine.stand.runtime import live_service
 from search_engine.storage import tables as t
+from search_engine.storage.lifecycle import purge
 
 pytestmark = pytest.mark.postgres
 
@@ -1100,3 +1101,107 @@ def test_mixed_career_search_rechecks_access(engine, second_engine, access):
         assert client.post("/api/live/runs", json=query).status_code == 409
         assert not greenhouse.work_once() and not lever.work_once()
         assert calls == ["boards-api.greenhouse.io", "api.lever.co"]
+
+
+BOARD_START = datetime(2025, 1, 15, 12, tzinfo=UTC)
+BOARD_APPROVAL = BOARD_START + timedelta(hours=11)
+
+
+@contextmanager
+def board_polls(engine, access, monkeypatch, pid, respond):
+    """Advance the service, transport and approval clocks together across real worker runs."""
+    at = BOARD_START
+    calls = []
+
+    def clock():
+        return at
+
+    def fetch(request):
+        calls.append(at)
+        return respond(request)
+
+    monkeypatch.setattr(sources, "now", clock)
+    monkeypatch.setattr("search_engine.stand.runtime.now", clock)
+    configure(access, pid, approved_until=BOARD_APPROVAL.isoformat())
+    service = live_service(engine, provider=pid, transport=httpx.MockTransport(fetch))
+    service.clock = clock
+    with ui({sources.service_key(pid): service}) as client:
+
+        def search(hours):
+            nonlocal at
+            at = BOARD_START + timedelta(hours=hours)
+            queued = client.post("/api/live/runs", json=body(pid) | {"market": "ALL"})
+            if queued.status_code == 409:
+                return queued
+            assert queued.status_code == 202, queued.text
+            assert service.work_once()
+            return client.get("/api/" + queued.json()["path"])
+
+        yield client, search, calls
+
+
+def test_ashby_unlisted_job_disappears_from_new_and_prior_searches(engine, access, monkeypatch):
+    job = ashby_jobs()["jobs"][0]
+    listed = iter([True, False])
+
+    def respond(request):
+        return httpx.Response(200, json={"jobs": [job | {"isListed": next(listed)}]})
+
+    with board_polls(engine, access, monkeypatch, "P18", respond) as (client, search, calls):
+        first = search(0)
+        assert [item["url"] for item in first.json()["items"]] == [job["jobUrl"]]
+        current = search(5)
+        previous = client.get(first.request.url)
+        assert calls == [BOARD_START, BOARD_START + timedelta(hours=5)]
+        assert (len(current.json()["items"]), previous.status_code) == (0, 410)
+
+
+@pytest.mark.parametrize("pid", ["P16", "P17", "P18"])
+def test_unchanged_board_job_survives_purge_after_refresh(engine, access, monkeypatch, pid):
+    payload = {
+        "P16": greenhouse_jobs("acme"),
+        "P17": [lever_job()],
+        "P18": {"jobs": [ashby_jobs()["jobs"][0]]},
+    }[pid]
+
+    def respond(request):
+        return httpx.Response(200, json=payload)
+
+    with board_polls(engine, access, monkeypatch, pid, respond) as (_, search, calls):
+        (first,) = search(0).json()["items"]
+        initial_lifetime = timedelta(hours=4 if pid == "P18" else 8)
+        assert datetime.fromisoformat(first["valid_until"]) == BOARD_START + initial_lifetime
+        assert search(5).json()["stats"]["attempts"] == 1
+        with engine.begin() as conn:
+            purge(conn, "live", BOARD_START + timedelta(hours=8, minutes=30))
+        cached = search(8.5).json()
+        assert calls == [BOARD_START, BOARD_START + timedelta(hours=5)]
+        assert cached["stats"]["attempts"] == 0
+        assert len(cached.get("items", [])) == 1, cached
+        (item,) = cached["items"]
+        assert item["url"] == first["url"] and item["job_id"] == first["job_id"]
+        assert datetime.fromisoformat(item["checked_at"]) == BOARD_START + timedelta(hours=5)
+        deadline = BOARD_START + timedelta(hours=9) if pid == "P18" else BOARD_APPROVAL
+        assert datetime.fromisoformat(item["valid_until"]) == deadline
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_career_board_denial_blocks_next_scheduled_poll(engine, access, monkeypatch, status):
+    headers = {"Retry-After": "21600"} if status == 429 else {}
+    responses = iter(
+        [httpx.Response(status, headers=headers), httpx.Response(200, json=greenhouse_jobs("acme"))]
+    )
+
+    def respond(request):
+        return next(responses)
+
+    with board_polls(engine, access, monkeypatch, "P16", respond) as (_, search, calls):
+        first = search(0).json()
+        expected = "RATE_LIMITED" if status == 429 else "ACCESS_DENIED"
+        assert expected in first["warnings"]
+        blocked = search(5)
+        assert calls == [BOARD_START]
+        assert blocked.status_code in (200, 409) and not blocked.json().get("items")
+        if status == 429:
+            assert len(search(6).json()["items"]) == 1
+            assert calls == [BOARD_START, BOARD_START + timedelta(hours=6)]
