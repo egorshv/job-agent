@@ -8,6 +8,7 @@ from search_engine.ports import Observation, Route, SnapshotGone
 from search_engine.storage import PostgresStore
 from search_engine.storage import tables as t
 from search_engine.storage.ingest import seed
+from search_engine.storage.users import get_or_create_user, get_user
 
 pytestmark = pytest.mark.postgres
 AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -134,12 +135,20 @@ def test_purge_deadlines(engine):
                 at=AT,
             )
         )
+        user = get_or_create_user(conn, "x", AT)
         conn.execute(
             t.search_run.insert().values(
-                owner="x", request={}, normalized={}, mode="local", created_at=AT
+                owner="x",
+                user_id=user.user_id,
+                request={},
+                normalized={},
+                mode="local",
+                created_at=AT,
             )
         )
-        conn.execute(t.aggregate_stat.insert().values(owner="x", created_at=AT))
+        conn.execute(
+            t.aggregate_stat.insert().values(owner="x", user_id=user.user_id, created_at=AT)
+        )
         for days, name in [
             (7, "snapshot"),
             (14, "policy_audit"),
@@ -150,3 +159,4 @@ def test_purge_deadlines(engine):
             at = AT + timedelta(days=days)
             assert purge(conn, "x", at - timedelta(microseconds=1))[name] == 0
             assert purge(conn, "x", at)[name] == 1
+        assert get_user(conn, "x") == user

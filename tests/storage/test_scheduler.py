@@ -13,6 +13,7 @@ from search_engine.storage import tables as t
 from search_engine.storage.access import grant_service_access
 from search_engine.storage.ingest import Page
 from search_engine.storage.lifecycle import revoke
+from search_engine.storage.users import get_or_create_user, get_user
 from search_engine.worker.queue import LeaseLost, enqueue
 from search_engine.worker.scheduler import Budget, Limit, Scheduler
 
@@ -99,10 +100,12 @@ def test_coalescing_cancel_and_leader_recovery(engine):
     policy = Policy.synthetic("x", [P12], START)
     runs = uuid4(), uuid4()
     with engine.begin() as conn:
+        user = get_or_create_user(conn, "x", START)
         for run in runs:
             conn.execute(
                 t.search_run.insert().values(
                     owner="x",
+                    user_id=user.user_id,
                     search_run_id=run,
                     request={},
                     normalized={},
@@ -179,9 +182,13 @@ def test_service_roles(engine):
             conn.exec_driver_sql(f"CREATE ROLE {role} NOLOGIN")
         grant_service_access(conn, api, worker)
         conn.exec_driver_sql(f"SET LOCAL ROLE {api}")
+        user = get_or_create_user(conn, "owner", START)
         enqueue(conn, "owner", "search", "same", {}, START)
         assert conn.scalar(sa.select(sa.func.count()).select_from(t.task)) == 1
         for forbidden in (
+            t.app_user.delete(),
+            t.app_user.update().values(owner="x"),
+            t.app_user.insert().values(owner="x", user_id=uuid4(), created_at=START),
             t.observation.insert().values(owner="x"),
             t.task.update().values(cancelled=True),
             sa.select(t.quota_debit),
@@ -189,6 +196,9 @@ def test_service_roles(engine):
             with pytest.raises(sa.exc.ProgrammingError), conn.begin_nested():
                 conn.execute(forbidden)
         conn.exec_driver_sql(f"SET LOCAL ROLE {worker}")
+        assert get_user(conn, "owner") == user
+        with pytest.raises(sa.exc.ProgrammingError), conn.begin_nested():
+            get_or_create_user(conn, "x", START)
         assert conn.scalar(sa.select(sa.func.count()).select_from(t.schedule)) == 0
         with pytest.raises(sa.exc.ProgrammingError), conn.begin_nested():
             conn.execute(t.policy_revision.delete())

@@ -35,6 +35,13 @@ def array(name):
     return col(name, JSONB, default=sa.text("'[]'::jsonb"))
 
 
+app_user = table(
+    "app_user",
+    pk("user_id"),
+    col("created_at", UTC),
+    sa.UniqueConstraint("owner"),
+    sa.CheckConstraint("owner ~ '[^[:space:]]'"),
+)
 provider_route = table(
     "provider_route",
     col("route_id", key=True),
@@ -83,7 +90,14 @@ purge_task = table(
     col("due_at", UTC),
     col("done_at", UTC, optional=True),
 )
-aggregate_stat = table("aggregate_stat", pk("stat_id"), col("created_at", UTC), obj("counts"))
+aggregate_stat = table(
+    "aggregate_stat",
+    pk("stat_id"),
+    col("user_id", UUID),
+    col("created_at", UTC),
+    obj("counts"),
+    ref("app_user", "user_id", ondelete="RESTRICT"),
+)
 
 task = table(
     "task",
@@ -270,6 +284,7 @@ snapshot_member = table(
 search_run = table(
     "search_run",
     pk("search_run_id"),
+    col("user_id", UUID),
     col("request", JSONB),
     col("normalized", JSONB),
     col("mode"),
@@ -283,6 +298,7 @@ search_run = table(
     col("report", JSONB, optional=True),
     array("warnings"),
     sa.UniqueConstraint("owner", "idempotency_key"),
+    ref("app_user", "user_id", ondelete="RESTRICT"),
 )
 run_provider = table(
     "run_provider",

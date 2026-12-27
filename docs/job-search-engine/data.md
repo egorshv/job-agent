@@ -6,6 +6,7 @@
 
 | Логическая таблица PostgreSQL | Ключ и значимые поля |
 |---|---|
+| app_user | Один пользователь на `owner` в пределах схемы. Ключ `(owner, user_id)`, UUID генерирует PostgreSQL. `created_at` хранит время создания с часовым поясом |
 | provider_route, policy_revision | PK route_id, provider_id, markets, config_rev, readiness, secret_ref. Для неизменяемой редакции политики — цель, разрешения, доказательство, границы и срок |
 | task, ingest_run, attempt | PK task_id, lease_until, lease_epoch, next_at. Один активный task на work_key. Загрузка хранит маршрут, окно, версию адаптера, итоги. Попытка имеет уникальный ID, fault_code и время |
 | checkpoint, inbox | Уникальны (route, account_ref, scope, generation) и (route, account_ref, event_key). Курсор, версия записи, границы окна. Для почты отдельный mailbox checkpoint и состояние разбора сообщения |
@@ -13,11 +14,26 @@
 | source_listing, observation | Уникальная публикация по (owner, provider, namespace, source_key). Версия наблюдения связана с listing_id, route_id, ingest_id, policy_rev и временем. Уникальная запись обработки по (delivery_key, item_key, mapper_version). Отдельный content_hash для сравнения с предыдущей версией |
 | job_link, field_origin | Связь публикации с job_id и интервалом действия. Для спорных и объединённых полей — путь поля, observation_id, преобразование и основание. Простые поля наследуют происхождение версии |
 | snapshot, snapshot_member | PK snapshot_id с as_of, scope, версиями и expires_at. Уникальные ссылки на источник, версию и тогдашний job_id. Не дублировать тексты |
-| search_run, run_provider, run_ingest | PK search_run_id. Входы, версии, время, состояние, snapshot_id, отчёт. Маршруты и попытки по (run, provider, route, leg). Связь (run, ingest) без повторов |
+| search_run, run_provider, run_ingest | PK search_run_id. Привязка к пользователю по (owner, user_id). Входы, версии, время, состояние, snapshot_id, отчёт. Маршруты и попытки по (run, provider, route, leg). Связь (run, ingest) без повторов |
+| aggregate_stat | Счётчики пользователя по (owner, user_id), время создания и stat_id |
 | match_evidence, search_result | PK (run, observation) и (run, job). В первом — matching_status, rejection_reason, matched_keywords, excluded_keywords, matching_rule_version, matching_source_reference. Во втором — ссылки на доказательства и представителя, без копии карточки |
 | policy_audit, purge_task | Версия решения, псевдоним субъекта, действие, причина, срок. Материалы с истёкшими правами не остаются в технических полях |
 
 Физически небольшие справочники можно хранить в конфигурации, типизированные параметры и отчёты в JSONB. Для поиска нужны индексы по владельцу, рынкам, статусу и сроку свежести, для истории — (listing_id, observed_at DESC), для выдачи — (run_id, job_id), для очереди — частичный индекс по next_at активных заданий. Внешние ключи и процедуры удаления не должны удерживать запрещённое содержимое.
+
+### Как связать данные с пользователем
+
+В API v1 `owner` берётся из проверенного токена оператора. При первом принятом поиске
+[`get_or_create_user`](../../src/search_engine/storage/users.py) создаёт запись в одной
+транзакции с запуском и заданием очереди. Для чтения без создания есть `get_user(conn, owner)`.
+Смена токена при том же `owner` и очистка истории сохраняют UUID. На локальном стенде
+схемы Demo и отдельных источников Live изолированы, их данные временные.
+
+Для настроек, сохранённых поисков, аналитики и резюме используйте отдельные таблицы
+с внешним ключом `(owner, user_id) → app_user(owner, user_id)`. В [SQLAlchemy Core](../../src/search_engine/storage/tables.py)
+это `col("user_id", UUID)` и `ref("app_user", "user_id", ondelete="RESTRICT")` внутри `table(...)`.
+Для единственного набора настроек добавьте уникальность пары. Для нескольких поисков
+или резюме дайте каждой записи собственный ключ. При чтении всегда фильтруйте по владельцу.
 
 ## 2. Словарь Canonical Job v1
 
