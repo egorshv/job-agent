@@ -10,7 +10,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
-from search_engine.stand import check, create_app, sources
+from search_engine.stand import check, create_app, runtime, sources
 from search_engine.stand.runtime import live_service
 from search_engine.storage import tables as t
 from search_engine.storage.lifecycle import purge
@@ -1285,3 +1285,31 @@ def test_queued_board_search_cannot_use_next_session(engine, access, monkeypatch
         assert "stats" not in old and "items" not in old
         assert len(search(25).json()["items"]) == 1
         assert calls == [BOARD_START + timedelta(hours=25)]
+
+
+def test_inactive_board_purge_expires_cards_but_keeps_schedule(engine, access, monkeypatch):
+    def respond(request):
+        return httpx.Response(200, json=greenhouse_jobs("acme"))
+
+    with board_polls(engine, access, monkeypatch, "P16", respond) as (_, search, calls):
+        assert len(search(0).json()["items"]) == 1
+        assert calls == [BOARD_START]
+
+    with engine.connect() as conn:
+        schema = conn.scalar(sa.select(sa.func.current_schema()))
+        schedule = conn.execute(sa.select(t.schedule)).one()
+    # Restrict discovery to the isolated test schema, even on a shared test server.
+    assert schema.startswith("test_")
+    monkeypatch.setattr(runtime, "board_schemas", lambda admin: {schema})
+    monkeypatch.setattr(runtime, "now", lambda: BOARD_START + timedelta(hours=8))
+    runtime.purge_inactive_boards(engine, {schema})
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(t.observation.c.observation_id)) is not None
+
+    (access / "greenhouse.json").unlink()
+    runtime.purge_inactive_boards(engine, set())
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(t.observation.c.observation_id)) is None
+        assert conn.scalar(sa.select(t.search_result.c.search_run_id)) is None
+        assert conn.execute(sa.select(t.search_run.c.report)).scalar_one() is None
+        assert conn.execute(sa.select(t.schedule)).one() == schedule
