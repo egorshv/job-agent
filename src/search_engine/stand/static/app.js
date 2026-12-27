@@ -110,7 +110,11 @@ function add(id) {
 for (const id of Object.keys(words)) {
   const input = $(id);
   input.parentNode.onclick = () => input.focus();
-  input.onblur = () => add(id);
+  input.onblur = e => {
+    // search() adds the pending phrases. Rendering them here can move the button mid-click.
+    if (live && id === 'include' && e.relatedTarget === $('submit')) return;
+    add(id);
+  };
   input.onkeydown = e => {
     if (e.isComposing) return;
     if (e.key === ',' || (e.key === 'Enter' && input.value)) {
