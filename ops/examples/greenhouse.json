@@ -1,5 +1,12 @@
 {
   "boards": {
-    "cloudflare": "Cloudflare"
+    "cloudflare": "Cloudflare",
+    "gitlab": "GitLab",
+    "grafanalabs": "Grafana Labs",
+    "discord": "Discord",
+    "canonical": "Canonical",
+    "figma": "Figma",
+    "anthropic": "Anthropic",
+    "reddit": "Reddit"
   }
 }
