@@ -16,9 +16,11 @@ Himalayas доступен сразу. Для Remote-job.ru нужна согл�
 
 [Инструкция и проверка Live](docs/job-search-engine/local-stand.md) · [Передача работы следующему агенту](docs/job-search-engine/handoff.md)
 
-[Архитектура v1.0](docs/job-search-engine/README.md) · [17 ADR](docs/job-search-engine/adr/README.md) · [План параллельной разработки](docs/job-search-engine/plan.md)
+[Архитектура v1.0](docs/job-search-engine/README.md) · [Реестр ADR](docs/job-search-engine/adr/README.md) · [План параллельной разработки](docs/job-search-engine/plan.md)
 
-Интеграционная ветка — `feature/search-engine`. Рабочие ветки агентов ответвляются от неё и возвращаются в неё. Локальный поиск, очередь, защищённая выдача и стенд Compose реализованы и проверены. Производственные подключения выключены.
+Новые ветки создавайте от проверенного коммита `main`. Изменения в `main` вносите только через PR после отдельного согласования с владельцем. [Порядок интеграции](docs/job-search-engine/adr/0018-main.md).
+
+Локальный поиск, очередь, защищённая выдача и стенд Compose реализованы и проверены. Производственные подключения выключены.
 
 [Запуск и тесты](DEVELOPMENT.md) · [Протоколы проверок](docs/job-search-engine/progress.md) · [Условия подключения](config/providers/README.md)
 

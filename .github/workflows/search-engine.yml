@@ -1,9 +1,9 @@
 name: Search Engine
 on:
   push:
-    branches: [feature/search-engine, 'se/**']
+    branches: [main, 'se/**']
   pull_request:
-    branches: [feature/search-engine]
+    branches: [main]
 permissions:
   contents: read
 jobs:
