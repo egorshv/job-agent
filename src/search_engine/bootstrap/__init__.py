@@ -20,6 +20,7 @@ from search_engine.storage import PostgresStore
 from search_engine.storage import tables as t
 from search_engine.storage.cached import CachedStore
 from search_engine.storage.ingest import route_id
+from search_engine.storage.users import get_or_create_user
 from search_engine.worker.queue import LeaseLost, claim, enqueue, finish
 
 
@@ -114,9 +115,11 @@ class Service:
                 ).one_or_none()
                 if not snap or snap.expires_at <= at:
                     raise SnapshotGone
+            user = get_or_create_user(conn, owner, at)
             conn.execute(
                 t.search_run.insert().values(
                     owner=owner,
+                    user_id=user.user_id,
                     search_run_id=run_id,
                     request=payload,
                     normalized=query.model_dump(mode="json"),

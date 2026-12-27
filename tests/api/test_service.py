@@ -99,6 +99,41 @@ def test_post_then_read(client_service, engine):
         ) == UUID(run["snapshot_id"])
 
 
+def test_user_is_derived_from_operator_and_reused(client_service, engine):
+    client, _, other, down = client_service
+    url = "/v1/search-runs"
+    assert client.post(url, json=Q, headers=token_headers(down)).status_code == 403
+    assert client.post(url, json=Q | {"owner": "v"}).status_code == 422
+    assert client.post(url, json=Q | {"user_id": str(UUID(int=1))}).status_code == 422
+    with engine.connect() as conn:
+        assert not conn.scalar(sa.select(t.app_user.c.user_id))
+
+    for headers in ({}, {}, token_headers(other)):
+        response = client.post(url, json=Q, headers=headers)
+        assert response.status_code == 202
+        assert "user_id" not in response.json()
+    with engine.connect() as conn:
+        counts = conn.execute(
+            sa.select(t.app_user.c.owner, t.app_user.c.user_id, sa.func.count())
+            .join(t.search_run)
+            .group_by(t.app_user.c.owner, t.app_user.c.user_id)
+        ).all()
+        assert {owner: count for owner, _, count in counts} == {"u": 2, "v": 1}
+        assert len({user_id for _, user_id, _ in counts}) == 2
+
+
+def test_failed_enqueue_rolls_back_first_user(client_service, engine, monkeypatch):
+    def fail(*args):
+        raise sa.exc.SQLAlchemyError()
+
+    client, *_ = client_service
+    monkeypatch.setattr("search_engine.bootstrap.enqueue", fail)
+    assert client.post("/v1/search-runs", json=Q).status_code == 503
+    with engine.connect() as conn:
+        assert not conn.scalar(sa.select(t.app_user.c.user_id))
+        assert not conn.scalar(sa.select(t.search_run.c.search_run_id))
+
+
 def test_bad_input_no_writes(client_service, engine):
     c, s, *_ = client_service
     url = "/v1/search-runs"
@@ -119,6 +154,7 @@ def test_bad_input_no_writes(client_service, engine):
     assert not s.work_once()
     with engine.connect() as conn:
         assert not conn.scalar(sa.select(sa.func.count()).select_from(t.search_run))
+        assert not conn.scalar(sa.select(t.app_user.c.user_id))
 
 
 def test_delivery_rechecks_live_grant(client_service):

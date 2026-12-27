@@ -9,6 +9,7 @@ from alembic.migration import MigrationContext
 from search_engine.storage import migrate
 from search_engine.storage import tables as t
 from search_engine.storage.access import grant_service_access
+from search_engine.storage.users import get_or_create_user
 
 pytestmark = pytest.mark.postgres
 
@@ -23,7 +24,7 @@ def test_schema_from_zero_then_repeat(blank_engine):
     migrate(blank_engine)
     with blank_engine.begin() as conn:
         assert compare_metadata(MigrationContext.configure(conn), t.metadata) == []
-        assert conn.scalar(sa.text("select version_num from alembic_version")) == "0003"
+        assert conn.scalar(sa.text("select version_num from alembic_version")) == "0004"
         with pytest.raises(ValueError):
             grant_service_access(conn, "same", "same")
         with pytest.raises(ValueError):
@@ -32,8 +33,10 @@ def test_schema_from_zero_then_repeat(blank_engine):
 
 def test_owner_isolation_and_key_uniqueness(engine):
     owner_a, owner_b = uuid4(), uuid4()
+    at = datetime.now(UTC)
     with engine.begin() as conn:
         for owner, job in (("a", owner_a), ("b", owner_b)):
+            user = get_or_create_user(conn, owner, at)
             conn.execute(t.job.insert().values(owner=owner, job_id=job))
             conn.execute(
                 t.identity_key.insert().values(
@@ -43,10 +46,11 @@ def test_owner_isolation_and_key_uniqueness(engine):
             conn.execute(
                 t.search_run.insert().values(
                     owner=owner,
+                    user_id=user.user_id,
                     request={},
                     normalized={},
                     mode="local",
-                    created_at=datetime.now(UTC),
+                    created_at=at,
                     idempotency_key="same",
                 )
             )
