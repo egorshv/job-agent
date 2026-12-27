@@ -173,10 +173,8 @@ def _page(http, slug, skip, check_access):
     provider = http.route.provider_id
     check_access()
     http.authorize(FIELDS)
-    try:
-        reply = http.get(_API[provider].format(slug=slug, skip=skip))
-    finally:
-        check_access()
+    reply = http.get(_API[provider].format(slug=slug, skip=skip))
+    check_access()
     end = http.authorize(FIELDS)
     at = http.clock()
     if not end or end <= at:
@@ -252,8 +250,11 @@ def read_boards(http: Http, access, *, check_access) -> Batch:
         try:
             rows, bad, repeated, count, limited = _board(http, slug, company, check_access)
         except Fault as exc:
+            # Preserve denials and Retry-After for the scheduler even if the
+            # profile changed in flight. Recheck it before skipping a board.
             if exc.code not in _BOARD_ERRORS or exc.retry_after is not None:
                 raise
+            check_access()
             if not pages and index == len(access.boards):
                 raise
             warnings.append(f"BOARD_SKIPPED_{index}")

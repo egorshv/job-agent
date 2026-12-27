@@ -246,6 +246,29 @@ def test_approval_or_rate_failure_stops_batch(status, code):
         assert len(http.attempts) == 2
 
 
+@pytest.mark.parametrize(
+    "status,delay,code",
+    [
+        (401, None, "ACCESS_DENIED"),
+        (403, None, "ACCESS_DENIED"),
+        (429, 108000, "RATE_LIMITED"),
+        (503, 108000, "UNAVAILABLE"),
+        (404, None, "RESTART_REQUIRED"),
+    ],
+)
+def test_profile_change_during_failed_get_preserves_denial_or_backoff(status, delay, code):
+    def check():
+        if http.attempts:
+            raise Fault("RESTART_REQUIRED")
+
+    headers = {"Retry-After": str(delay)} if delay is not None else {}
+    with client("P17", lambda _: httpx.Response(status, headers=headers)) as http:
+        with pytest.raises(Fault, match=code) as error:
+            read_boards(http, MULTI, check_access=check)
+        assert error.value.retry_after == delay
+        assert len(http.attempts) == 1
+
+
 def test_quota_and_config_change_stop_after_first_request():
     def respond(_):
         return httpx.Response(200, json=[LEVER] * 100)
