@@ -213,12 +213,37 @@ def test_restricted_only_results_expire_like_main_cards(engine):
         assert client.get(path).status_code == 410
 
 
+def test_live_search_matches_the_tenth_phrase(engine):
+    terms = [f"role{i}" for i in range(9)] + ["backend engineer"]
+    listing = card("backend")
+    searched = []
+
+    def respond(req):
+        if req.url.path.endswith("/search"):
+            phrase = req.url.params["q"]
+            searched.append(phrase)
+            jobs = [listing] if phrase == "backend engineer" else []
+            return httpx.Response(200, json={"jobs": jobs})
+        return httpx.Response(200, json={"job": listing})
+
+    service = live_service(engine, transport=httpx.MockTransport(respond))
+    with ui("live", service) as client:
+        _, data = run(client, service, "live", REQUEST | {"title_keywords": terms})
+        assert sorted(searched) == sorted(terms)
+        (row,) = data["items"]
+        assert row["matched"] == ["backend engineer"]
+
+
 def test_public_route_requires_deliberate_local_post(engine):
     service = live_service(
         engine, transport=httpx.MockTransport(lambda req: pytest.fail("network"))
     )
     with ui("live", service) as client:
         path = "/api/live/runs"
+        too_many = REQUEST | {"title_keywords": [f"role{i}" for i in range(11)]}
+        rejected = client.post(path, json=too_many)
+        assert rejected.status_code == 422
+        assert rejected.json()["code"] == "TOO_MANY_TERMS"
         for change in (
             {"public_read": False},
             {"market": "RU"},
@@ -229,7 +254,6 @@ def test_public_route_requires_deliberate_local_post(engine):
             {"published_within_hours": "24"},
             {"published_within_hours": 72},
             {"market": "WORLD"},
-            {"title_keywords": ["a", "b", "c", "d"]},
             {"url": "other"},
             {"exclude_keywords": ["engineer"]},
         ):
