@@ -176,6 +176,15 @@ def test_local_edits_do_not_hide_a_broken_commit(repo):
     assert "Git index: AGENTS.md: empty" in result.stderr
 
 
+@pytest.mark.parametrize("path", [".env.example", ".search-access/.gitignore"])
+def test_local_edits_do_not_hide_empty_files_in_index(repo, path):
+    target = repo / path
+    target.write_bytes(b"")
+    subprocess.run(["git", "add", "--", path], cwd=repo, check=True)
+    target.write_text("example\n")
+    assert_rejected(repo, path)
+
+
 def test_markdown_examples_and_duplicate_headings(repo):
     guide = repo / "tests/AGENTS.md"
     guide.write_text("# A\n# A\n[second](#a-1)\n`[code](ignored.md)`\n~~~sh\n# Example\n~~~\n")
