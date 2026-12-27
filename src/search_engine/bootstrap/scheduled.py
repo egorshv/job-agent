@@ -1,13 +1,14 @@
 """Shared publication path for bounded searches, XML and mail subscriptions."""
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from time import monotonic, sleep
 
 import sqlalchemy as sa
 
 from search_engine.ports import IngestFacts
+from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.storage import tables as t
 from search_engine.storage.ingest import Conflict, Page
 from search_engine.transport.http import Fault, Http
@@ -28,26 +29,24 @@ class ScheduledRead:
         feed=False,
         transport=None,
         interactive=True,
-        board_approval_end: datetime | None = None,
     ):
         self.db, self.permits, self.clock = db, permits, clock
         self.read, self.interval, self.feed = read, interval, feed
         self.transport, self.interactive = transport, interactive
-        self.board_approval_end = board_approval_end
 
     def _next_allowed_at(self, exc):
-        # Board schedules are scoped to the exact profile revision. Persist a
-        # refusal until that approval ends, even across application restarts.
-        end = self.board_approval_end
-        if end is None or not isinstance(exc, Fault):
+        if self.permits.route.provider_id not in CAREER_BOARDS or not isinstance(exc, Fault):
             return None
+        # A denial blocks this board profile for the lifetime of its temporary
+        # database, including app restarts. Leave room for timezone conversion.
+        blocked = datetime(9999, 1, 1, tzinfo=UTC)
         if exc.code == "ACCESS_DENIED":
-            return end
+            return blocked
         if exc.retry_after is not None:
             now = self.clock()
             # Retry-After is untrusted and can exceed datetime's range.
-            if exc.retry_after >= (end - now).total_seconds():
-                return end
+            if exc.retry_after >= (blocked - now).total_seconds():
+                return blocked
             return now + timedelta(seconds=exc.retry_after)
         return None
 

@@ -337,7 +337,7 @@ function sourceNotice(id, {stats, status, warnings}) {
   const boards = warnings.filter(w=>w.startsWith('BOARD_SKIPPED_')).map(w=>Number(w.slice(14))).sort((a,b)=>a-b);
   if (boards.length) notes.push('Пропущены компании № '+boards.join(', ')+' из '+settings.live[id].config_file+'.');
   if (['P16','P17','P18'].includes(id) && warnings.includes('ACCESS_DENIED')) {
-    notes.push('Запросы остановлены. Проверьте права на чтение и обновите разрешение в профиле.');
+    notes.push('Площадка отказала в доступе. Запросы с этим списком компаний остановлены. Уточните у площадки условия чтения.');
   }
   return notes.length ? providerName(id)+' · '+notes.join(' ') : '';
 }

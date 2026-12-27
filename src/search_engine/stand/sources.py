@@ -108,7 +108,7 @@ class ApprovedAccess(SourceSettings):
         return self
 
 
-class CareerAccess(ApprovedAccess):
+class CareerAccess(SourceSettings):
     # Board identifiers are path segments, never URLs. Keep the original case for Ashby.
     boards: dict[str, str] = Field(min_length=1, max_length=8, repr=False)
 

@@ -140,6 +140,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
     end = at + timedelta(days=1)
     if provider == "TG":
         basis = "Locally configured public Telegram previews, on-demand search"
+    elif provider in CAREER_BOARDS:
+        basis = "Operator-selected public career boards, on-demand local search"
     elif provider == "P12":
         basis = "Himalayas §113, private local search in tmpfs"
     else:
@@ -230,7 +232,6 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             interval=interval,
             transport=transport,
             feed=True,
-            board_approval_end=access.approved_until if provider in CAREER_BOARDS else None,
         )
     return Service(
         db,
