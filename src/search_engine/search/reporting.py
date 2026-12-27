@@ -53,7 +53,9 @@ def _coverage(snapshot: Snapshot, plans: tuple[Plan, ...], facts: tuple[IngestFa
     scope = stored | {route.provider_id for route in snapshot.routes}
     outcomes = {}
     warnings = {warning for entry in (*plans, *facts) for warning in entry.warnings}
-    for provider in _PROVIDERS:
+    # A local stand may have a source outside the production catalogue.
+    providers = dict.fromkeys((*_PROVIDERS, *selected, *loaded, *sorted(scope)))
+    for provider in providers:
         operations = selected.get(provider, ())
         reads = loaded.get(provider, ())
         if not operations and not reads and provider not in scope:
@@ -78,7 +80,7 @@ def _coverage(snapshot: Snapshot, plans: tuple[Plan, ...], facts: tuple[IngestFa
             outcomes[provider] = "success"
 
     counts = Counter(outcomes.values())
-    if counts["skipped"] == len(_PROVIDERS):
+    if counts["skipped"] == len(providers):
         status, coverage = "BLOCKED", "NONE"
     elif counts["degraded"] + counts["success"] == 0:
         status, coverage = "FAILED", "NONE"

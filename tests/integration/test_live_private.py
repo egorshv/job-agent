@@ -32,6 +32,8 @@ def configure(tmp_path, pid, **changes):
             interval_hours=6,
             verified_full_snapshot=True,
         )
+    elif pid == "TG":
+        data.update(channels=["@Job_Python", "geekjobs"])
     else:
         data.update(
             mailbox="owner@example.org",
@@ -98,11 +100,11 @@ def pilot(engine, pid, responder, monkeypatch):
         yield search
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "TG"])
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        assert set(settings) == {"P12", "P14", "P03"}
+        assert set(settings) == {"P12", "P14", "P03", "TG"}
         assert settings[pid]["issue"] == "CONFIG_REQUIRED"
         path = "/api/live/runs"
         assert client.post(path, json=body(pid) | {"public_read": True}).status_code == 422
@@ -110,6 +112,8 @@ def test_requires_local_opt_in(access, pid):
         changes = (
             {"feed_url": "https://remote-job.ru.example.com/feed"}
             if pid == "P14"
+            else {"channels": ["job_python/1"]}
+            if pid == "TG"
             else {"verified_mail_filter": False}
         )
         configure(access, pid, **changes)
@@ -345,3 +349,137 @@ def test_private_access_rechecked_at_submission_and_read(engine, access, monkeyp
         assert client.get(path).json()["code"] == "RESTART_REQUIRED"
         assert service.work_once()
         assert not responder.calls
+
+
+def post(channel, number, text, stamp):
+    return f"""
+    <div class="tgme_widget_message js-widget_message" data-post="{channel}/{number}">
+      <div class="tgme_widget_message_bubble">
+        <div class="tgme_widget_message_text js-message_text" dir="auto">{text}</div>
+        <a class="tgme_widget_message_date" href="https://example.org/private-value">
+          <time datetime="{stamp.isoformat()}">12:00</time>
+        </a>
+      </div>
+    </div>"""
+
+
+def test_telegram_public_channels_through_worker(engine, access, monkeypatch):
+    configure(access, "TG")
+    stamp = now() - timedelta(hours=1)
+    title = "Python разработчик"
+    calls = []
+
+    def respond(request):
+        assert request.method == "GET" and request.url.host == "t.me"
+        assert not request.url.query and not {"authorization", "cookie"} & request.headers.keys()
+        calls.append(request.url.path)
+        channel = request.url.path.rsplit("/", 1)[1]
+        text = (
+            f"#вакансия<br/><b>{title}</b><br>Компания: Альфа<br>Локация: Россия"
+            '<br>Контакт @private-value <a href="https://example.org">подробнее</a>'
+        )
+        html = post(channel, 42, text, stamp)
+        if channel == "geekjobs":
+            html += post(channel, 43, "Python Developer<br>Remote", stamp)
+            html += post(channel, 44, "Python Engineer<br>Hiring: Worldwide", stamp)
+            html += post(channel, 45, "Java Developer<br>Стек: Python<br>Найм: РФ", stamp)
+        return httpx.Response(200, html=html)
+
+    with pilot(engine, "TG", respond, monkeypatch) as search:
+        assert calls == []
+        first = check.check(True, "TG")
+        assert first["ok"] and first["unique"] == 2 and first["verified_now"] == 2, first
+        assert calls == ["/s/job_python", "/s/geekjobs"]
+        cached = search()
+        assert cached["stats"]["attempts"] == 0 and cached["stats"]["verified_now"] == 0
+        assert cached["stats"]["reasons"]["MARKET_UNKNOWN"] == 1
+        assert cached["stats"]["reasons"]["NO_INCLUDE"] == 1
+        items = cached["items"]
+        assert {item["url"] for item in items} == {
+            "https://t.me/job_python/42",
+            "https://t.me/geekjobs/42",
+        }
+        assert all(item["company"] == "Альфа" and item["title"] == title for item in items)
+        assert len({item["job_id"] for item in items}) == 2
+        path = check.api("live/runs", body("TG") | {"market": "INTERNATIONAL"})["path"]
+        assert [item["title"] for item in check.api(path)["items"]] == ["Python Engineer"]
+        assert len(calls) == 2
+        due(engine)
+        replay = search()
+        assert replay["items"] == items and replay["stats"]["verified_now"] == 0
+        title = "Senior Python разработчик"
+        due(engine)
+        edit = search()
+        assert edit["stats"]["verified_now"] == 2
+        assert {item["job_id"] for item in edit["items"]} == {i["job_id"] for i in items}
+        assert all(item["title"] == title for item in edit["items"])
+        assert {item["valid_until"] for item in edit["items"]} == {i["valid_until"] for i in items}
+        with engine.connect() as conn:
+            saved = str(conn.scalars(sa.select(t.observation.c.body)).all())
+            assert "private-value" not in saved and "example.org" not in saved
+
+
+def test_telegram_channel_failure_isolated_and_rate_limit_stops(engine, access, monkeypatch):
+    configure(access, "TG", channels=["geekjobs", "job_python", "pydevjob"])
+    calls = []
+    throttled = False
+
+    def respond(request):
+        calls.append(request.url.path)
+        if throttled:
+            return httpx.Response(429)
+        if request.url.path == "/s/geekjobs":
+            return httpx.Response(200, html="<h1>Channel unavailable</h1>")
+        if request.url.path == "/s/job_python":
+            return httpx.Response(
+                200, html=post("JOB_PYTHON", 9, "Python Developer<br>Найм: РФ", now())
+            )
+        return httpx.Response(429)
+
+    with pilot(engine, "TG", respond, monkeypatch) as search:
+        data = search()
+        assert data["status"] == "PARTIAL" and len(data["items"]) == 1
+        assert {"TELEGRAM_FORMAT", "RATE_LIMITED"} <= set(data["warnings"])
+        assert data["items"][0]["url"] == "https://t.me/job_python/9"
+        assert len(calls) == 3
+        due(engine)
+        calls.clear()
+        throttled = True
+        failed = search()
+        assert len(calls) == 1 and "RATE_LIMITED" in failed["warnings"]
+        assert failed["items"] == data["items"] and failed["stats"]["verified_now"] == 0
+
+
+def test_telegram_config_change_blocks_queue_and_read(engine, access):
+    path = configure(access, "TG")
+    service = live_service(
+        engine, provider="TG", transport=httpx.MockTransport(lambda _: pytest.fail())
+    )
+    with ui({"live_tg": service}) as client:
+        accepted = client.post("/api/live/runs", json=body("TG"))
+        assert accepted.status_code == 202
+        result = "/api/" + accepted.json()["path"]
+        configure(access, "TG", channels=["another_feed"])
+        assert client.get(result).json()["code"] == "RESTART_REQUIRED"
+        assert service.work_once()
+        path.unlink()
+        assert client.get(result).json()["code"] == "CONFIG_REQUIRED"
+
+
+def test_telegram_access_withdrawn_mid_poll_discards_batch(engine, access, monkeypatch):
+    path = configure(access, "TG")
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        path.unlink()
+        return httpx.Response(
+            200, html=post("job_python", 7, "Python Developer<br>Найм: РФ", now())
+        )
+
+    with pilot(engine, "TG", respond, monkeypatch):
+        check.api("live/runs", body("TG"))
+        assert calls == ["/s/job_python"]
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
+            assert not conn.scalar(sa.select(t.checkpoint.c.cursor))

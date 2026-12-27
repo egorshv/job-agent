@@ -1,0 +1,14 @@
+{
+  "basis": "",
+  "approved_until": "",
+  "channels": [
+    "@geekjobs",
+    "@python_vakansii_jobs",
+    "@jc_it",
+    "@job_python",
+    "@Jobs_for_IT",
+    "@pydevjob"
+  ],
+  "interval_minutes": 30,
+  "max_pages": 1
+}

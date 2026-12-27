@@ -20,7 +20,16 @@ from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
 from search_engine.providers.local_jobs import read_feed, read_mail
-from search_engine.stand.sources import LIVE, FeedAccess, MailAccess, configured, service_key, token
+from search_engine.providers.telegram import read_telegram
+from search_engine.stand.sources import (
+    LIVE,
+    FeedAccess,
+    MailAccess,
+    TelegramAccess,
+    configured,
+    service_key,
+    token,
+)
 from search_engine.storage import migrate
 from search_engine.storage.ingest import seed
 from search_engine.storage.lifecycle import purge
@@ -98,11 +107,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         (provider == "P12" and access is None)
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
+        or (provider == "TG" and isinstance(access, TelegramAccess))
     ):
         raise Fault("CONFIG_INVALID")
     route = Route(
         provider_id=provider,
-        channel=ROUTES[provider].channel,
+        channel="HTML" if provider == "TG" else ROUTES[provider].channel,
         policy_revision=access.revision() if access else "local-public-v1",
     )
     end = at + timedelta(days=1)
@@ -129,17 +139,27 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         )
         ingestion = LiveSearch(db, permits, now, transport=transport, interactive=True)
     else:
-        feed = provider == "P14"
-        limits = (
-            LocalLimits(route, grants, 1, 6) if feed else LocalLimits(route, grants, 5000, 60000)
-        )
+        if provider == "P14":
+            limits = LocalLimits(route, grants, 1, 6)
+            interval = timedelta(hours=access.interval_hours)
+        elif provider == "TG":
+            limits = LocalLimits(route, grants, 30, 600)
+            interval = timedelta(minutes=access.interval_minutes)
+        else:
+            limits = LocalLimits(route, grants, 5000, 60000)
+            interval = timedelta(minutes=15)
+
+        def check_access():
+            if configured(provider).revision() != route.policy_revision:
+                raise Fault("RESTART_REQUIRED")
 
         def read(http, cursor):
             # A queued job must not use credentials from a changed configuration.
-            if configured(provider).revision() != route.policy_revision:
-                raise Fault("RESTART_REQUIRED")
-            if feed:
+            check_access()
+            if provider == "P14":
                 return read_feed(http, cursor, access)
+            if provider == "TG":
+                return read_telegram(http, cursor, access, check_access=check_access)
             return read_mail(http, cursor, access, token())
 
         ingestion = ScheduledRead(
@@ -147,7 +167,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             limits,
             now,
             read=read,
-            interval=timedelta(hours=access.interval_hours) if feed else timedelta(minutes=15),
+            interval=interval,
             transport=transport,
             feed=True,
         )

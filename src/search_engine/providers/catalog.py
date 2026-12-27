@@ -1,7 +1,7 @@
 """Static, non-executable provider capabilities from ADRs 8–12.
 
-No URLs, account identifiers, policies or credentials. In particular there is no
-Telegram channel or adapter. Fallback descriptions never authorize a switch.
+No URLs, account identifiers, policies or credentials. Fallback descriptions
+never authorize a switch. The local stand can use its own opt-in manifest.
 """
 
 from typing import Literal
@@ -44,6 +44,15 @@ def _manual(provider: Provider, name: str) -> Manifest:
         limitation="TELEGRAM_PROHIBITED",
     )
 
+
+LOCAL_TELEGRAM = Manifest(
+    provider_id="TG",
+    name="Telegram",
+    readiness="REQUIRES_PERMISSION",
+    endpoints=(Endpoint(channel="HTML", capability="FEED", quota_group="telegram"),),
+    fallback="MANUAL_REVIEW_ONLY",
+    limitation="PUBLIC_PREVIEW_ONLY",
+)
 
 MAIL = Endpoint(channel="EMAIL", capability="MAIL", quota_group="gmail")
 CATALOG = (

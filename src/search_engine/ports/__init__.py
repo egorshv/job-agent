@@ -9,7 +9,8 @@ from uuid import UUID, uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 type Market = Literal["RU", "INTERNATIONAL"]
-type Provider = Annotated[str, Field(pattern=r"^P(0[1-9]|1[0-5])$")]
+# TG is a local collection only. The v1 delivery schema still accepts P01–P15.
+type Provider = Annotated[str, Field(pattern=r"^(P(0[1-9]|1[0-5])|TG)$")]
 type Channel = Literal["REST", "WEBHOOK", "EMAIL", "XML", "RSS", "HTML", "BROWSER"]
 type Operation = Literal["fetch", "process", "store", "search", "deliver"]
 type Mode = Literal["auto", "local", "fresh"]

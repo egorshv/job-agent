@@ -1,6 +1,7 @@
 """Single-origin, bounded read-only HTTP. URLs, payloads and credentials never enter faults."""
 
 import json
+import re
 import socket
 import ssl
 import time
@@ -17,6 +18,7 @@ import httpx
 from search_engine.ports import Clock, Policy, Route
 
 _ORIGINS = {
+    ("TG", "HTML"): "t.me",
     ("P14", "XML"): "remote-job.ru",
     ("P03", "EMAIL"): "gmail.googleapis.com",
     ("P12", "REST"): "himalayas.app",
@@ -199,6 +201,13 @@ class Http:
             raise Fault("HOST_BLOCKED")
         if units < 1:
             raise Fault("INVALID_BUDGET")
+        if self.host == "t.me" and (
+            token is not None
+            or not re.fullmatch(
+                rb"/s/[a-z][a-z0-9_]{4,31}(?:\?before=[1-9][0-9]{0,18})?", target.raw_path
+            )
+        ):
+            raise Fault("INVALID_URL")
         headers = {"Host": self.host, "Accept-Encoding": "identity"}
         if token is not None:
             if not token or not token.isascii() or not token.isprintable() or " " in token:
@@ -293,11 +302,10 @@ class Http:
         if response.headers.get("content-encoding", "identity").lower() != "identity":
             raise Fault("ENCODING_BLOCKED")
         mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
-        expected = (
-            ("application/xml", "text/xml")
-            if self.route.channel == "XML"
-            else ("application/json",)
-        )
+        expected = {
+            "XML": ("application/xml", "text/xml"),
+            "HTML": ("text/html",),
+        }.get(self.route.channel, ("application/json",))
         if mime not in expected:
             raise Fault("INVALID_CONTENT_TYPE")
         raw = bytearray()

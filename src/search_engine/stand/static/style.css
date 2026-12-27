@@ -119,10 +119,11 @@ h3{font-size:17px;font-weight:660;letter-spacing:-.25px;line-height:1.35}
 .tags{flex-wrap:wrap;gap:5px;margin-top:10px}
 .tag{width:fit-content;color:#187353;font-size:12px;background:#e9f8f1;padding:3px 8px;border-radius:6px;gap:4px}
 .tag svg{width:13px;height:13px;stroke-width:2.3}
-.source{font-size:12px;color:#535b72;background:#f4f5f9;padding:4px 9px;border-radius:7px}
+.source{font-size:12px;color:#535b72;background:#f4f5f9;padding:4px 9px;border-radius:7px;max-width:16ch;overflow-wrap:anywhere}
 .source+.source{margin-top:5px}
 .details{padding:0 22px 16px 86px;overflow-wrap:anywhere}
 .links{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:0 22px 17px 86px}
+.links a{overflow-wrap:anywhere;min-width:0}
 a{color:var(--accent);font-weight:550;text-decoration:none;gap:3px;font-size:13px}
 a:hover{text-decoration:underline}
 dialog{color:var(--ink);width:min(500px,92vw);border:1px solid var(--line);border-radius:18px;padding:26px}

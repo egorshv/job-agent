@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from search_engine.domain.title import normalize_title
-from search_engine.providers.local_jobs import CREDIT, valid_link
+from search_engine.providers.local_jobs import valid_listing
 from search_engine.stand.sources import LIVE
 
 BY_NAME = {spec.key: pid for pid, spec in LIVE.items()}
@@ -23,14 +23,14 @@ def api(path, body=None):
         return json.load(response)
 
 
-def check(live=False, provider="P12", terms=None):
+def check(live=False, provider="P12", terms=None, market=None):
     mode = "live" if live else "demo"
     prefix = mode + "/runs"
     if live:
         spec = LIVE[provider]
         terms = terms or spec.terms
         query = {
-            "market": spec.market,
+            "market": market or spec.market,
             "title_keywords": list(terms),
             ("public_read" if provider == "P12" else "private_read"): True,
             "sources": [provider],
@@ -59,8 +59,7 @@ def check(live=False, provider="P12", terms=None):
             and stats["verified_now"] >= 1
             and all(
                 row["sources"] == [provider]
-                and row["attribution"] == CREDIT[provider]
-                and valid_link(provider, row["url"])
+                and valid_listing(provider, row["url"], row["attribution"])
                 and row["status"] == ("LISTED" if provider != "P12" else "OPEN")
                 and set(row["matched"]).intersection(normalize_title(term) for term in terms)
                 for row in items
@@ -101,11 +100,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--term", action="append", help="Live title phrase (repeat up to three times)"
     )
+    parser.add_argument("--market", choices=("RU", "INTERNATIONAL"), help="Market for Telegram")
     args = parser.parse_args()
+    if args.market and args.live != "telegram":
+        parser.error("--market requires --live telegram")
     if args.term and (not args.live or len(args.term) > 3):
         parser.error("--term requires --live and accepts up to three phrases")
     try:
-        result = check(bool(args.live), BY_NAME.get(args.live, "P12"), args.term)
+        result = check(bool(args.live), BY_NAME.get(args.live, "P12"), args.term, args.market)
     except HTTPError as error:
         try:
             status = json.load(error)["code"]

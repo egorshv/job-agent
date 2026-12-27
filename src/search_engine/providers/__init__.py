@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 
 from search_engine.ports import Market, Mode, Plan, Policy, Query, Record, Route
 
-from .catalog import CATALOG, Endpoint
+from .catalog import CATALOG, LOCAL_TELEGRAM, Endpoint
 
 
 class Subscription(Record):
@@ -124,6 +124,7 @@ class Registry:
     """Static catalogue, closed by default. Synthetic inputs are opt-in and in memory."""
 
     def __init__(self) -> None:
+        self._catalog = CATALOG
         self._active: dict[tuple[str, str], Route] = {}
         self._subscriptions: dict[Route, Subscription] = {}
         self._availability: dict[Route, Availability] = {}
@@ -143,9 +144,15 @@ class Registry:
     @classmethod
     def local_pilot(cls, route: Route) -> Self:
         """The stand has exactly one owner-authorized route per isolated schema."""
-        if (route.provider_id, route.channel) not in {("P14", "XML"), ("P03", "EMAIL")}:
+        if (route.provider_id, route.channel) not in {
+            ("P14", "XML"),
+            ("P03", "EMAIL"),
+            ("TG", "HTML"),
+        }:
             return cls.authorized(route)
         instance = cls()
+        if route.provider_id == "TG":
+            instance._catalog = (LOCAL_TELEGRAM,)
         instance._active[(route.provider_id, route.channel)] = route
         instance._pilot = route
         return instance
@@ -175,7 +182,7 @@ class Registry:
 
     def describe(self) -> list[dict]:
         rows = []
-        for manifest in CATALOG:
+        for manifest in self._catalog:
             paths = []
             for endpoint in manifest.endpoints:
                 route = self._active.get((manifest.provider_id, endpoint.channel))
@@ -203,7 +210,7 @@ class Registry:
         self, owner: str, query: Query, mode: Mode, at: datetime, policy: Policy
     ) -> tuple[Plan, ...]:
         plans = []
-        for manifest in CATALOG:
+        for manifest in self._catalog:
             provider = manifest.provider_id
             if manifest.readiness == "MANUAL_ONLY":
                 plans.append(Plan(provider_id=provider, reason="MANUAL_ONLY"))

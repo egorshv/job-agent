@@ -6,10 +6,19 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from search_engine.bootstrap import now
 from search_engine.ports import Market
+from search_engine.providers.telegram import channel_name
 from search_engine.transport.http import Fault
 
 ACCESS = Path("/run/search-access")
@@ -46,6 +55,13 @@ LIVE = {
         ("Python", "разработчик", "программист"),
         "Поиск по письмам автопоиска HH за последние 48 часов в метке jobs/hh. Фразы остаются на компьютере и не меняют подписку. Открытость вакансий не проверяется.",
     ),
+    "TG": Pilot(
+        "telegram",
+        "Telegram",
+        "RU",
+        ("Python", "разработчик", "программист"),
+        "Публичные каналы за последние 48 часов. Поиск по заголовкам выполняется локально. Выберите рынок найма. Ссылка ведёт на публикацию в Telegram.",
+    ),
 }
 
 
@@ -65,6 +81,20 @@ class Access(BaseModel):
 
     def revision(self):
         return "local-" + sha256(self.model_dump_json().encode()).hexdigest()[:20]
+
+
+class TelegramAccess(Access):
+    channels: tuple[str, ...] = Field(min_length=1, max_length=10)
+    max_pages: int = Field(default=1, ge=1, le=3)
+    interval_minutes: int = Field(default=30, ge=15, le=1440)
+
+    @field_validator("channels")
+    @classmethod
+    def validate_channels(cls, values):
+        names = tuple(channel_name(value) for value in values)
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate channel")
+        return names
 
 
 class FeedAccess(Access):
@@ -125,7 +155,7 @@ def configured(pid):
         return None
     try:
         raw = (ACCESS / (LIVE[pid].key + ".json")).read_bytes()
-        cls = FeedAccess if pid == "P14" else MailAccess
+        cls = {"P14": FeedAccess, "P03": MailAccess, "TG": TelegramAccess}[pid]
         access = cls.model_validate_json(raw)
     except FileNotFoundError:
         raise Fault("CONFIG_REQUIRED") from None
@@ -164,6 +194,7 @@ def describe(services):
             "market": spec.market,
             "title_keywords": spec.terms,
             "info": spec.info,
+            "config_file": spec.key + ".json" if pid != "P12" else None,
             "issue": readiness(services, pid),
             "minutes": int(services[service_key(pid)].ingestion.interval.total_seconds() / 60)
             if service_key(pid) in services

@@ -17,14 +17,14 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from search_engine.bootstrap import Problem
 from search_engine.domain.freshness import observation_status
 from search_engine.ports import InvalidQuery, SnapshotGone
-from search_engine.providers.local_jobs import CREDIT, valid_link
+from search_engine.providers.local_jobs import valid_listing
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
 from search_engine.stand.sources import LIVE, describe, readiness, service_key
 from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P14"]
+type Source = Literal["P12", "P02", "P03", "P14", "TG"]
 
 
 class Search(BaseModel):
@@ -102,15 +102,14 @@ def view(service, mode, run_id, source="P12"):
                 any(r.route.provider_id != source for r in refs)
                 or row.job_status != ("UNKNOWN" if source != "P12" else "OPEN")
                 or not row.link_permitted
-                or not valid_link(source, row.application_url)
-                or row.attribution_url != CREDIT[source]
+                or not valid_listing(source, row.application_url, row.attribution_url)
             ):
                 raise SnapshotGone
             item.update(
                 url=row.application_url,
                 status="LISTED" if source != "P12" else row.job_status,
                 attribution=row.attribution_url,
-                checked_at=row.collected_at,
+                checked_at=row.published_at if source == "TG" else row.collected_at,
                 valid_until=row.valid_until,
             )
         items.append(item)
@@ -221,7 +220,7 @@ def create_app(runtime=start):
                 or body.private_read != (source != "P12")
                 or len(body.sources) != 1
                 or source not in LIVE
-                or body.market != LIVE[source].market
+                or (source != "TG" and body.market != LIVE[source].market)
             ):
                 raise Problem(422, "PUBLIC_SCOPE")
             if len(body.title_keywords) > 3:

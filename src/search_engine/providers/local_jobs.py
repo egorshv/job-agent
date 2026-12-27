@@ -12,6 +12,7 @@ from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
 from search_engine.providers.batch import Batch
 from search_engine.providers.remote_job import download
+from search_engine.providers.telegram import valid_post
 from search_engine.transport.http import Fault
 from search_engine.transport.mail import Gmail
 
@@ -39,6 +40,12 @@ def valid_link(provider, url):
         and url.startswith(CREDIT["P14"] + "/")
         and bool(_REMOTE.fullmatch(url.removeprefix(CREDIT["P14"])))
     )
+
+
+def valid_listing(provider, url, attribution):
+    if provider == "TG":
+        return valid_post(url, attribution)
+    return valid_link(provider, url) and attribution == CREDIT[provider]
 
 
 def _field(text):

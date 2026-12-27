@@ -28,6 +28,8 @@ const errors = {
   TEMPLATE_DRIFT:'Письмо не содержит распознаваемых карточек HH с прямыми ссылками. Синхронизация остановлена.',
   MAIL_SKIPPED:'Пропущены письма с неподтверждённым отправителем, другой меткой или датой вне окна.',
   NO_NEW_MAIL:'Нет новых подходящих писем в jobs/hh за последние 48 часов.',
+  TELEGRAM_FORMAT:'Не удалось разобрать страницу Telegram. Проверьте название канала и доступность публичного предпросмотра.',
+  NO_RECENT_POSTS:'На просмотренных страницах нет распознанных вакансий за последние 48 часов.',
   DIGEST_LINK_ONLY:'Письмо содержит ссылку на подборку без карточек вакансий.',
   HISTORY_RECOVERED:'История Gmail истекла. Повторно проверены письма за последние 48 часов.',
   NOT_MODIFIED:'XML с прошлого запроса не изменился. Срок свежести сохранён.',
@@ -37,7 +39,7 @@ const errors = {
   FEED_INCOMPLETE:'В выгрузке нет вакансий. Предыдущая версия сохранена.',
   BODY_LIMIT:'Ответ превышает лимит 8 МиБ.',
   INVALID_CONTENT_TYPE:'Получен неожиданный тип документа. Проверьте адрес и условия доступа.',
-  REDIRECT_BLOCKED:'Перенаправления отключены. Укажите конечный адрес выгрузки.',
+  REDIRECT_BLOCKED:'Перенаправления отключены. Проверьте доступность источника по заданному адресу.',
   BLOCKED:'Доступ к поиску закрыт. Перезапустите локальный стенд.',
 };
 let settings, live = false, sequence = 0, expiry;
@@ -120,7 +122,7 @@ function configure(key) {
   const example = live ? selected() : settings.cases[key];
   $('preset').value = key;
   form.elements.market.value = example.market;
-  for (const radio of form.elements.market) radio.disabled = live && radio.value !== example.market;
+  for (const radio of form.elements.market) radio.disabled = live && $('provider').value !== 'TG' && radio.value !== example.market;
   words.include = [...example.title_keywords];
   words.exclude = [...(example.exclude_keywords || [])];
   for (const id of Object.keys(words)) {
@@ -167,8 +169,7 @@ function mode(isLive) {
   $('submit').querySelector('span').textContent = live ? 'Искать · '+spec.name : 'Найти вакансии';
   configure('B');
   if (live && spec.issue) {
-    const file = $('provider').value==='P03'?'hh.json':'remote-job.json';
-    message(spec.name+' · нужна настройка',errors[spec.issue]+' Файл .search-access/'+file+'. Инструкция в docs/job-search-engine/local-stand.md.');
+    message(spec.name+' · нужна настройка',errors[spec.issue]+' Файл .search-access/'+spec.config_file+'. Инструкция в docs/job-search-engine/local-stand.md.');
   } else if (live) {
     message(spec.name,'Запустите поиск, чтобы получить вакансии. Переключение источника само по себе не отправляет запросов.','globe');
   } else search(false);
@@ -220,7 +221,9 @@ function job(item,market) {
   const summary = el('summary','job');
   const title = el('div','title');
   const meta = el('div','meta');
-  meta.append(el('span',null,item.company || 'Компания не указана'),el('span',null,market==='RU'?'Россия':live?'Worldwide':'Международный'));
+  const telegram = live && item.sources[0] === 'TG';
+  const channel = telegram ? '@'+item.attribution.split('/').pop() : '';
+  meta.append(el('span',null,item.company || 'Компания не указана'),el('span',null,market==='RU'?'Россия':live && !telegram?'Worldwide':'Международный'));
   const tags = el('div','tags');
   for (const term of item.matched) {
     const tag = el('span','tag');
@@ -229,16 +232,18 @@ function job(item,market) {
   }
   title.append(el('h3',null,item.title),meta,tags);
   const sources = el('div','sources');
-  item.sources.forEach(id=>sources.append(el('div','source',providerName(id))));
+  item.sources.forEach(id=>sources.append(el('div','source',channel || providerName(id))));
   summary.append(logo(item.company || providerName(item.sources[0])),title,sources,icon('down'));
   const extra = el('div','details');
   extra.append(pair('Совпало в названии',item.matched.join(', ')),pair('Публикаций',item.titles.length));
   if (item.conflict) extra.append(pair('Варианты названия',item.titles.join(' / ')));
   container.append(summary,extra);
   if (live) {
-    extra.append(pair(item.status==='LISTED'?(item.sources[0]==='P03'?'Письмо получено':'Выгрузка создана'):'Проверено',new Date(item.checked_at).toLocaleString('ru')));
+    const dateLabel = {TG:'Опубликовано',P03:'Письмо получено',P14:'Выгрузка создана'};
+    extra.append(pair(dateLabel[item.sources[0]] || 'Проверено',new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
-    links.append(link('Источник · '+providerName(item.sources[0]),item.attribution),link('Открыть вакансию',item.url));
+    links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),
+      link(telegram ? 'Открыть пост' : 'Открыть вакансию',item.url));
     const wrap = el('article','panel');
     container.classList.remove('panel');
     wrap.append(container,links);
@@ -277,6 +282,8 @@ function render(result, path, token) {
     if (s.attempts && warning && s.unique > s.verified_now) notices.push('В выдаче есть записи из кеша.');
     if (result.source !== 'P12' && s.unique) notices.push('Источник не подтверждает открытость вакансий. Проверьте статус по ссылке.');
     if (!s.unique && s.reasons.MARKET_UNKNOWN) notices.push('Часть вакансий исключена без подтверждения рынка найма.');
+    const skipped = result.warnings.filter(w=>w.startsWith('TG_SKIPPED_')).map(w=>Number(w.slice(11))).sort((a,b)=>a-b);
+    if (skipped.length) notices.push('Пропущены каналы № '+skipped.join(', ')+' из telegram.json.');
     if (!warning && result.warnings.includes('TRUNCATED') && !result.warnings.includes('PAGE_LIMIT')) notices.push('Получена только часть данных.');
     if (!s.attempts && warning && warning !== 'REFRESH_UNCONFIRMED') notices.push(errors[warning]);
     if (result.warnings.includes('PAGE_LIMIT')) notices.push('Проверена первая страница по каждой фразе.');
