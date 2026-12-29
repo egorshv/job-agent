@@ -24,7 +24,7 @@ from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.local_jobs import valid_listing
 from search_engine.search.matching import listing_date
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
-from search_engine.stand.sources import LIVE, describe, readiness, service_key
+from search_engine.stand.sources import LIVE, MAX_LIVE_TERMS, describe, readiness, service_key
 from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
@@ -356,7 +356,7 @@ def create_app(runtime=start):
                 )
             ):
                 raise Problem(422, "PUBLIC_SCOPE")
-            if len(body.title_keywords) > 3:
+            if len(body.title_keywords) > MAX_LIVE_TERMS:
                 raise Problem(422, "TOO_MANY_TERMS")
             # All access checks precede the first enqueue, including mixed public/private runs.
             for pid in body.sources:

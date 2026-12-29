@@ -1,6 +1,8 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const form = $('filtersForm');
+const MAX_LIVE_TERMS = 10;
+const termHint = $('termHint').textContent;
 const presets = {B:'Backend · Международный', A:'Python · Россия', C:'AI и LLM · Международный',
   D:'Tech Lead · Россия', E:'Дизайн · Россия', F:'Distributed Systems · Международный'};
 const reasons = {MATCH:'Совпали', EXCLUDED:'Сработали исключения', NO_INCLUDE:'Нет ключевых фраз',
@@ -12,7 +14,7 @@ const errors = {
   UNSATISFIABLE:'Исключения перекрывают все поисковые фразы. Измените условия.',
   INVALID_TERM:'Добавьте фразу из букв или цифр.',
   INVALID_STRUCTURE:'Проверьте параметры запроса и количество слов.',
-  TOO_MANY_TERMS:'В Live можно указать до трёх фраз.',
+  TOO_MANY_TERMS:`В Live можно указать до ${MAX_LIVE_TERMS} поисковых фраз.`,
   NETWORK_ERROR:'Нет соединения с источником. Проверьте доступ по HTTPS и настройки прокси.',
   TIMEOUT:'Источник не ответил вовремя.', RATE_LIMITED:'Источник временно ограничил запросы.',
   BUDGET_EXHAUSTED:'Исчерпан лимит запросов. Повторите поиск позже.',
@@ -108,7 +110,11 @@ function add(id) {
 for (const id of Object.keys(words)) {
   const input = $(id);
   input.parentNode.onclick = () => input.focus();
-  input.onblur = () => add(id);
+  input.onblur = e => {
+    // search() adds the pending phrases. Rendering them here can move the button mid-click.
+    if (live && id === 'include' && e.relatedTarget === $('submit')) return;
+    add(id);
+  };
   input.onkeydown = e => {
     if (e.isComposing) return;
     if (e.key === ',' || (e.key === 'Enter' && input.value)) {
@@ -210,6 +216,7 @@ function mode(isLive) {
   $('live').setAttribute('aria-pressed',String(live));
   $('scope').textContent = 'Демо-данные';
   $('presets').hidden = live;
+  $('termHint').textContent = live ? `До ${MAX_LIVE_TERMS} фраз. ${termHint}` : termHint;
   configure('B');
   if (!live) search(false);
 }
@@ -425,7 +432,7 @@ async function search(scroll=true) {
   const sources = selected();
   if (!sources.length) return validation('Выберите хотя бы один источник.');
   if (!words.include.length) return validation('Добавьте слово или фразу для поиска.');
-  if (live && words.include.length > 3) return validation(errors.TOO_MANY_TERMS);
+  if (live && words.include.length > MAX_LIVE_TERMS) return validation(errors.TOO_MANY_TERMS);
   if (words.include.length > 12 || words.exclude.length > 12) return validation('Не больше 12 фраз в каждом поле.');
   validation();
   const token = ++sequence;
