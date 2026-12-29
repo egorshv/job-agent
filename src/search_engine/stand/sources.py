@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from search_engine.bootstrap import now
-from search_engine.ports import Market
+from search_engine.ports import MarketFilter
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
@@ -31,7 +31,7 @@ MAX_LIVE_TERMS = 10
 class Pilot:
     key: str
     name: str
-    market: Market
+    market: MarketFilter
     terms: tuple[str, ...]
     info: str
     selectable_market: bool = False
@@ -59,6 +59,14 @@ LIVE = {
         "RU",
         ("Python", "разработчик", "программист"),
         "Для HeadHunter проверим письма с меткой jobs/hh без изменения подписки.",
+    ),
+    "P04": Pilot(
+        "geekjob",
+        "GeekJob",
+        "ALL",
+        ("Python", "разработчик", "Engineer"),
+        "Читаем каталог GeekJob отдельно от Telegram. Ищем по заголовкам на компьютере.",
+        selectable_market=True,
     ),
     "P13": Pilot(
         "remocate",
@@ -164,6 +172,10 @@ class MailAccess(ApprovedAccess):
         return self
 
 
+class GeekJobCatalog(ApprovedAccess):
+    max_pages: int = Field(default=1, ge=1, le=5)
+
+
 class RemocateCatalog(ApprovedAccess):
     channel: Literal["HTML"]
     category: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -190,6 +202,7 @@ class RemocateMail(ApprovedAccess):
 _CONFIGS = {
     "P14": TypeAdapter(FeedAccess),
     "P03": TypeAdapter(MailAccess),
+    "P04": TypeAdapter(GeekJobCatalog),
     "P13": TypeAdapter(RemocateCatalog | RemocateMail),
     "TG": TypeAdapter(TelegramAccess),
 }

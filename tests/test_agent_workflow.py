@@ -134,6 +134,7 @@ def test_unknown_role_in_index_even_if_removed_locally(repo):
 
 def test_private_paths_outside_default_access_dir(repo):
     names = [
+        "geekjob.json",
         "hh.json",
         "remocate.json",
         "telegram.json",

@@ -32,6 +32,9 @@ const errors = {
   TEMPLATE_DRIFT:'В письме не распознаны карточки вакансий с прямыми ссылками. Синхронизация остановлена.',
   MAIL_SKIPPED:'Пропущены письма с неподтверждённым отправителем, другой меткой или датой вне окна.',
   NO_NEW_MAIL:'Нет новых подходящих писем в выбранной метке за период поиска.',
+  GEEKJOB_FORMAT:'Не удалось распознать вакансии в каталоге GeekJob. Проверьте разметку страницы.',
+  GEEKJOB_PAGINATION:'В GeekJob повторилась страница или изменилась ссылка на следующую. Загрузка остановлена.',
+  GEEKJOB_PAGE_LIMIT:'В каталоге GeekJob есть ещё вакансии. Достигнут лимит страниц из geekjob.json.',
   REMOCATE_FORMAT:'В каталоге Remocate не распознаны карточки вакансий. Проверьте категорию и формат страницы.',
   REMOCATE_PAGINATION:'Страницы Remocate повторяются или ссылка на следующую страницу изменилась. Загрузка остановлена.',
   REMOCATE_PAGE_LIMIT:'В каталоге есть ещё вакансии. Достигнут лимит страниц из remocate.json.',
@@ -167,6 +170,7 @@ function dateHint() {
   if (live && $('period').value) {
     if (ids.includes('P12')) hints.push('Для Himalayas учитываем дату обновления.');
     if (ids.includes('P03')) hints.push('Для HeadHunter учитываем дату письма.');
+    if (ids.includes('P04')) hints.push('Для GeekJob покажем только вакансии с датой публикации.');
     if (ids.includes('P13')) hints.push(settings.live.P13.channel==='EMAIL'
       ? 'Для Remocate учитываем дату письма.'
       : 'В каталоге Remocate нет дат вакансий. Снимите ограничение по времени, чтобы их увидеть.');
@@ -304,7 +308,7 @@ function job(item) {
   if (live) {
     if (himalayas) extra.append(pair('Требования к локации',
       locations ? locations.join(', ') || 'Кандидаты из любой страны' : 'Не указаны'));
-    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
+    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P04:'В каталоге на',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
     links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),

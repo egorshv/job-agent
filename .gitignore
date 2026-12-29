@@ -228,11 +228,13 @@ __marimo__/
 *.dump
 gmail.token
 client_secret*.json
+geekjob.json
 hh.json
 remote-job.json
 remocate.json
 remocate-mail.json
 telegram.json
+!/ops/examples/geekjob.json
 !/ops/examples/hh.json
 !/ops/examples/remote-job.json
 !/ops/examples/remocate.json

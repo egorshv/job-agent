@@ -28,7 +28,14 @@ AGENT_DIR = Path(".codex/agents")
 AGENTS = {AGENT_DIR / f"{name}.toml" for name in ("core", "db", "int", "qa", "reviewer")}
 LIMIT_KEY = "max_concurrent_threads_per_session"
 # SEARCH_ACCESS_DIR may point outside .search-access. Only the shipped examples are public.
-PROFILES = {"hh.json", "remote-job.json", "remocate.json", "remocate-mail.json", "telegram.json"}
+PROFILES = {
+    "geekjob.json",
+    "hh.json",
+    "remote-job.json",
+    "remocate.json",
+    "remocate-mail.json",
+    "telegram.json",
+}
 # File names created by ops/init inside SE_SECRETS, which must stay outside the repository.
 SERVICE_SECRETS = {
     "db_password",

@@ -7,7 +7,7 @@
 | P01 getmatch | [@g_jobbot](https://t.me/g_jobbot), персональные фильтры | [Подборка](https://getmatch.ru/) внутри профиля | C · вручную, проверить копирование по п. 3.2 |
 | P02 Hirify | [REST](https://hirify.me/mcp-api) и события поиска | REST-сверка ограничена глубиной ленты и общей квотой. Бесплатные уведомления Telegram вручную | B · проверить права и доступ Plus, начать с чтения |
 | P03 HeadHunter | [Автопоиск](https://feedback.hh.ru/knowledge-base/article/1617) → Gmail | Личный кабинет или мессенджер, ручное уточнение | A · проверить права на корпус и образцы до OAuth |
-| P04 GeekJob | [@geekjobs](https://t.me/geekjobs) и каналы разработки | [Каталог](https://geekjob.ru/vacancies) для выборочной ручной сверки. Часть объявлений в каналы не попадает | C · вручную |
+| P04 GeekJob | [@geekjobs](https://t.me/geekjobs) и каналы разработки | [Каталог](https://geekjob.ru/vacancies) для выборочной ручной сверки. Часть объявлений в каналы не попадает | C · вручную в v1. На [локальном стенде](local-stand.md#geekjob) каталог подключается отдельно |
 | P05 Python Jobs | [@python_vakansii_jobs](https://t.me/python_vakansii_jobs) | Личный клиент, независимый оригинал на условиях работодателя | C · вручную |
 | P06 LinkedIn | [Job Alerts](https://www.linkedin.com/jobs/) → Gmail | Уведомления в приложении без автоматического импорта | B · после почтового транспорта и проверки прав |
 | P07 Хабр Карьера | [@MoikrugBot](https://t.me/MoikrugBot) | [Подписки](https://career.habr.com/info/about) внутри аккаунта | C · отдельно проверить активацию API и фоновую работу |

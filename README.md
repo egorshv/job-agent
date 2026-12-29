@@ -14,6 +14,8 @@ docker compose up
 
 Himalayas доступен сразу. Для Remote-job.ru нужна согласованная XML-выгрузка, для HeadHunter — уведомления автопоиска в выделенном Gmail. Для **[Remocate](docs/job-search-engine/local-stand.md#remocate)** выберите каталог или еженедельный дайджест Gmail в `.search-access/remocate.json`. Для **[Telegram](docs/job-search-engine/local-stand.md#telegram)** укажите публичные каналы в локальном файле `.search-access/telegram.json`. Бот, токен и вход в аккаунт не нужны. Временная база очищается при остановке. Используйте стенд только на своём компьютере.
 
+**[GeekJob](docs/job-search-engine/local-stand.md#geekjob)** читает каталог отдельно от канала `@geekjobs`. Для подключения укажите основание и срок доступа в `.search-access/geekjob.json`. Поиск по заголовкам выполняется на компьютере.
+
 [Инструкция и проверка Live](docs/job-search-engine/local-stand.md) · [Передача работы следующему агенту](docs/job-search-engine/handoff.md)
 
 [Архитектура v1.0](docs/job-search-engine/README.md) · [Реестр ADR](docs/job-search-engine/adr/README.md) · [План параллельной разработки](docs/job-search-engine/plan.md)

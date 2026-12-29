@@ -19,7 +19,7 @@ from search_engine.bootstrap.scheduled import ScheduledRead
 from search_engine.domain.freshness import DAILY_DIGEST, WEEKLY_DIGEST
 from search_engine.policy import BASE_FIELDS, Grant, Policy
 from search_engine.ports import Observation, Route
-from search_engine.providers import Registry
+from search_engine.providers import Registry, geekjob
 from search_engine.providers.himalayas import FIELDS as HIMALAYAS_FIELDS
 from search_engine.providers.local_jobs import read_feed, read_mail
 from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
@@ -28,6 +28,7 @@ from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, read_telegram
 from search_engine.stand.sources import (
     LIVE,
     FeedAccess,
+    GeekJobCatalog,
     MailAccess,
     RemocateCatalog,
     RemocateMail,
@@ -115,13 +116,14 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         (provider == "P12" and access is None)
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
+        or (provider == "P04" and isinstance(access, GeekJobCatalog))
         or (provider == "P13" and isinstance(access, (RemocateCatalog, RemocateMail)))
         or (provider == "TG" and isinstance(access, TelegramAccess))
     ):
         raise Fault("CONFIG_INVALID")
     if provider == "P13":
         channel = access.channel
-    elif provider == "TG":
+    elif provider in ("P04", "TG"):
         channel = "HTML"
     else:
         channel = ROUTES[provider].channel
@@ -140,6 +142,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         end = min(end, access.approved_until)
     if provider == "P12":
         fields = HIMALAYAS_FIELDS
+    elif provider == "P04":
+        fields = geekjob.FIELDS
     elif provider == "P13":
         fields = REMOCATE_FIELDS
     else:
@@ -172,7 +176,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         elif provider == "TG":
             limits = LocalLimits(route, grants, TELEGRAM_PER_MINUTE, 600)
             interval = timedelta(minutes=access.interval_minutes)
-        elif isinstance(access, RemocateCatalog):
+        elif isinstance(access, (GeekJobCatalog, RemocateCatalog)):
             limits = LocalLimits(route, grants, access.max_pages, 2 * access.max_pages)
             interval = timedelta(hours=12)
         else:
@@ -189,6 +193,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             check_access()
             if provider == "P14":
                 return read_feed(http, cursor, access)
+            if provider == "P04":
+                return geekjob.read_catalog(http, access, check_access=check_access)
             history = WEEKLY_DIGEST if fetch_scope == "week" else DAILY_DIGEST
             if provider == "TG":
                 return read_telegram(
