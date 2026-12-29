@@ -38,7 +38,7 @@ def configure(tmp_path, pid, **changes):
         data.update(channels=["@Job_Python", "geekjobs"])
     elif pid == "P13" and changes.get("channel", "HTML") == "HTML":
         data.update(channel="HTML", category="development", max_pages=2)
-    else:
+    elif pid in {"P03", "P13"}:
         data.update(
             mailbox="owner@example.org",
             sender="news@hh.ru",
@@ -78,8 +78,13 @@ def body(pid):
 
 
 @contextmanager
-def pilot(engine, pid, responder, monkeypatch):
+def pilot(engine, pid, responder, monkeypatch, *, clock=None):
+    if clock:
+        monkeypatch.setattr(sources, "now", clock)
+        monkeypatch.setattr("search_engine.stand.runtime.now", clock)
     service = live_service(engine, provider=pid, transport=httpx.MockTransport(responder))
+    if clock:
+        service.clock = clock
     with ui({sources.service_key(pid): service}) as client:
 
         def api(path, body=None):
@@ -107,11 +112,11 @@ def pilot(engine, pid, responder, monkeypatch):
         yield search
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P04", "P13", "TG"])
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        assert set(settings) == {"P12", "P14", "P03", "P13", "TG"}
+        assert set(settings) == {"P12", "P14", "P03", "P04", "P13", "TG"}
         assert settings[pid]["issue"] == "CONFIG_REQUIRED"
         path = "/api/live/runs"
         assert client.post(path, json=body(pid) | {"public_read": True}).status_code == 422
@@ -121,6 +126,7 @@ def test_requires_local_opt_in(access, pid):
             "TG": {"channels": ["job_python/1"]},
             "P13": {"category": "../jobs"},
             "P03": {"verified_mail_filter": False},
+            "P04": {"max_pages": 6},
         }[pid]
         configure(access, pid, **changes)
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
@@ -128,7 +134,7 @@ def test_requires_local_opt_in(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P04", "P13"])
 def test_feed_and_mail_still_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
@@ -544,6 +550,166 @@ def test_telegram_access_withdrawn_mid_poll_discards_batch(engine, access, monke
         with engine.connect() as conn:
             assert not conn.scalar(sa.select(t.observation.c.observation_id))
             assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+
+
+GEEKJOB_CARD = """
+    <article class="vacancy">
+      <h2><a href="/vacancy/64f0abc01234567890abcdef">Python Developer</a></h2>
+      <span class="company">Acme</span>
+      <span class="hiring-country">RU</span>
+      <time itemprop="datePosted" datetime="2026-01-05T12:00:00+03:00"></time>
+      <p>private-value</p>
+    </article>"""
+GEEKJOB_NEXT = '<a rel="next" href="?page=2">Далее</a>'
+
+
+def test_geekjob_catalog_cli_local_filters_and_refresh(engine, access, monkeypatch):
+    at = datetime(2026, 1, 5, 12, tzinfo=UTC)
+    expiry = at + timedelta(hours=18)
+    configure(access, "P04", max_pages=2, approved_until=expiry.isoformat())
+    first = (
+        GEEKJOB_CARD
+        + """
+        <article class="vacancy">
+          <h2><a href="/vacancy/64f0abc01234567890abcde1">Python Lead</a></h2>
+          <span itemprop="applicantLocationRequirements">
+            <meta itemprop="addressCountry" content="RU">
+          </span>
+        </article>"""
+        + GEEKJOB_NEXT
+    )
+    second = (
+        GEEKJOB_CARD
+        + """
+        <article class="vacancy">
+          <h2><a href="https://geekjob.ru/vacancy/64f0abc01234567890abcde2">Python Analyst</a></h2>
+          <span class="hiring-country">DE</span>
+          <time itemprop="datePosted" datetime="2026-01-04T09:00:00Z"></time>
+        </article>
+        <article class="vacancy">
+          <h2><a href="/vacancy/64f0abc01234567890abcde3">Java Developer</a></h2>
+          <span class="company">Python</span>
+        </article>"""
+    )
+    changed = first.replace("Python Developer", "Python Architect")
+    pages = iter([first, second, changed, "<p>Login</p>"])
+    calls = []
+
+    def respond(request):
+        assert request.method == "GET" and request.url.host == "geekjob.ru"
+        assert not {"authorization", "cookie"} & request.headers.keys()
+        calls.append(request.url.raw_path)
+        return httpx.Response(200, html=next(pages))
+
+    with pilot(engine, "P04", respond, monkeypatch, clock=lambda: at) as search:
+        settings = check.api("settings")["live"]["P04"]
+        assert settings["config_file"] == "geekjob.json" and settings["selectable_market"]
+        assert not calls
+        result = check.check(True, check.BY_NAME["geekjob"], ["Python"])
+        assert result["ok"] and result["source"] == "geekjob"
+        assert result["received"] == 5 and result["unique"] == result["verified_now"] == 3
+        assert result["no_keyword"] == 1
+        assert calls == [b"/vacancies", b"/vacancies?page=2"]
+
+        at += timedelta(hours=11)
+        ru = search()
+        assert ru["stats"]["attempts"] == ru["stats"]["verified_now"] == 0
+        (item,) = ru["items"]
+        assert item["company"] == "Acme" and item["status"] == "LISTED"
+        assert item["url"] == "https://geekjob.ru/vacancy/64f0abc01234567890abcdef"
+        assert item["attribution"] == "https://geekjob.ru" and item["markets"] == ["RU"]
+        assert datetime.fromisoformat(item["valid_until"]) == expiry
+        assert item["date_kind"] == "published"
+        assert datetime.fromisoformat(item["date"]) == datetime(2026, 1, 5, 9, tzinfo=UTC)
+        (unknown,) = ru["unknown_market_items"]
+        assert unknown["title"] == "Python Lead" and unknown["markets"] == []
+        assert unknown["date"] is None
+        query = body("P04") | {"market": "INTERNATIONAL"}
+        international = check.api(check.api("live/runs", query)["path"])
+        assert [i["title"] for i in international["items"]] == ["Python Analyst"]
+        assert international["unknown_market_items"] == [unknown]
+        query = body("P04") | {"market": "ALL", "published_within_hours": 24}
+        day = check.api(check.api("live/runs", query)["path"])
+        assert day["items"] == [item] and len(calls) == 2
+        assert day["stats"]["reasons"]["DATE_UNKNOWN"] == 2
+        assert day["stats"]["reasons"]["OUTSIDE_PERIOD"] == 1
+
+        at += timedelta(hours=1)
+        failed = search()
+        assert "GEEKJOB_FORMAT" in failed["warnings"] and len(calls) == 4
+        assert failed["items"] == [item] and failed["stats"]["verified_now"] == 0
+        with engine.connect() as conn:
+            assert conn.scalar(sa.select(t.checkpoint.c.revision)) == 1
+            assert "private-value" not in str(conn.scalars(sa.select(t.observation.c.body)).all())
+
+
+@pytest.mark.parametrize("failure", ["withdrawn", "offsite"])
+def test_geekjob_discard_unsafe_poll(engine, access, monkeypatch, failure):
+    config = configure(access, "P04", max_pages=2)
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if failure == "withdrawn":
+            config.unlink()
+            link = GEEKJOB_NEXT
+        else:
+            link = '<a rel="next" href="https://example.org/vacancies?page=2">Далее</a>'
+        return httpx.Response(200, html=GEEKJOB_CARD + link)
+
+    with pilot(engine, "P04", respond, monkeypatch) as search:
+        if failure == "withdrawn":
+            check.api("live/runs", body("P04"))
+        else:
+            result = search()
+            assert result["status"] == "FAILED" and "GEEKJOB_PAGINATION" in result["warnings"]
+        assert calls == ["/vacancies"]
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
+            assert not conn.scalar(sa.select(t.checkpoint.c.cursor))
+
+
+def test_geekjob_changed_access_blocks_queued_read(engine, access):
+    expiry = (now() + timedelta(hours=5)).isoformat()
+    configure(access, "P04", approved_until=expiry)
+    service = live_service(
+        engine, provider="P04", transport=httpx.MockTransport(lambda _: pytest.fail())
+    )
+    with ui({"live_p04": service}) as client:
+        path = "/api/" + client.post("/api/live/runs", json=body("P04")).json()["path"]
+        configure(access, "P04", max_pages=2, approved_until=expiry)
+        assert service.work_once()
+        assert client.get(path).json()["code"] == "RESTART_REQUIRED"
+
+
+def test_geekjob_and_telegram_have_independent_access(engine, second_engine, access):
+    config = configure(access, "P04")
+    configure(access, "TG", channels=["geekjobs"])
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        if request.url.host == "geekjob.ru":
+            return httpx.Response(200, html=GEEKJOB_CARD + GEEKJOB_NEXT)
+        return httpx.Response(200, html=post("geekjobs", 42, "Python Developer", now()))
+
+    catalog = live_service(engine, provider="P04", transport=httpx.MockTransport(respond))
+    telegram = live_service(second_engine, provider="TG", transport=httpx.MockTransport(respond))
+    with ui({"live_p04": catalog, "live_tg": telegram}) as client:
+        query = body("P04") | {"sources": ["TG", "P04"], "market": "ALL"}
+        path = "/api/" + client.post("/api/live/runs", json=query).json()["path"]
+        assert catalog.work_once() and telegram.work_once()
+        data = client.get(path).json()
+        assert calls == ["https://geekjob.ru/vacancies", "https://t.me/s/geekjobs"]
+        assert "GEEKJOB_PAGE_LIMIT" in data["details"]["P04"]["warnings"]
+        assert data["stats"]["unique"] == 2
+        assert {i["sources"][0] for i in data["items"]} == {"P04", "TG"}
+        config.unlink()
+        revoked = client.get(path).json()
+        assert revoked["status"] == "PARTIAL" and revoked["stats"]["unique"] == 1
+        assert [i["sources"] for i in revoked["items"]] == [["TG"]]
+        assert client.post("/api/live/runs", json=query).json()["code"] == "CONFIG_REQUIRED"
+        assert not telegram.work_once() and not catalog.work_once()
 
 
 def test_remocate_catalog_pages_cache_and_markets(engine, access, monkeypatch):
