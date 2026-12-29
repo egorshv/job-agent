@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 
 from search_engine.ports import Market, Mode, Plan, Policy, Query, Record, Route
 
-from .catalog import CATALOG, LOCAL_TELEGRAM, Endpoint
+from .catalog import CATALOG, LOCAL_GEEKJOB, LOCAL_TELEGRAM, Endpoint
 
 
 class Subscription(Record):
@@ -160,6 +160,7 @@ class Registry:
         if (route.provider_id, route.channel) not in {
             ("P14", "XML"),
             ("P03", "EMAIL"),
+            ("P04", "HTML"),
             ("P13", "HTML"),
             ("P13", "EMAIL"),
             ("TG", "HTML"),
@@ -168,6 +169,8 @@ class Registry:
         instance = cls()
         if route.provider_id == "TG":
             instance._catalog = (LOCAL_TELEGRAM,)
+        elif route.provider_id == "P04":
+            instance._catalog = (LOCAL_GEEKJOB,)
         instance._active[(route.provider_id, route.channel)] = route
         instance._pilot = route
         return instance

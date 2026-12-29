@@ -45,6 +45,15 @@ def _manual(provider: Provider, name: str) -> Manifest:
     )
 
 
+LOCAL_GEEKJOB = Manifest(
+    provider_id="P04",
+    name="GeekJob",
+    readiness="REQUIRES_PERMISSION",
+    endpoints=(Endpoint(channel="HTML", capability="FEED", quota_group="geekjob"),),
+    fallback="MANUAL_REVIEW_ONLY",
+    limitation="BOUNDED_CATALOG",
+)
+
 LOCAL_TELEGRAM = Manifest(
     provider_id="TG",
     name="Telegram",
