@@ -137,6 +137,12 @@ def test_board_templates_require_only_valid_employers(name, boards):
 def test_remote_board_templates_load_as_distinct_employers(tmp_path, monkeypatch):
     from search_engine.stand import sources
 
+    # BOARD_SKIPPED_N refers to the employer's position in the selected template.
+    remote_slugs = {
+        "greenhouse": "infaticaltd xntltd memx infuse okx boosta agency enveritas",
+        "lever": "xsolla provectus planner5d rws collabora metabase vrchat nibiru",
+        "ashby": "everai salmon-group sensor-tower gr8-tech pragmatike railway inferact flipper",
+    }
     examples = Path(__file__).resolve().parents[2] / "ops/examples"
     monkeypatch.setattr(sources, "ACCESS", tmp_path)
     slugs, employers = set(), set()
@@ -147,7 +153,8 @@ def test_remote_board_templates_load_as_distinct_employers(tmp_path, monkeypatch
             boards = sources.configured(pid).boards
             # Check the ordered pairs before a JSON decoder can collapse duplicate keys.
             assert json.loads(raw, object_pairs_hook=list) == [("boards", list(boards.items()))]
-            assert 1 <= len(boards) <= 8
+            if suffix == "-remote":
+                assert list(boards) == remote_slugs[name].split()
             for slug, company in boards.items():
                 key = " ".join(company.casefold().split())
                 assert slug.casefold() not in slugs
