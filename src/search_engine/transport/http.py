@@ -205,8 +205,7 @@ class Http:
         if units < 1:
             raise Fault("INVALID_BUDGET")
         if self.host == "geekjob.ru" and (
-            token is not None
-            or not re.fullmatch(rb"/vacancies(?:\?page=[2-5])?", target.raw_path)
+            token is not None or not re.fullmatch(rb"/vacancies(?:\?page=[2-5])?", target.raw_path)
         ):
             raise Fault("INVALID_URL")
         if self.host == "www.remocate.app" and (
