@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import os
 
 import uvicorn
@@ -18,6 +19,8 @@ async def run_stdio():
 
 
 def main():
+    # SDK warnings and parse errors can include client-supplied names and values.
+    logging.getLogger("mcp").setLevel(logging.CRITICAL)
     parser = argparse.ArgumentParser(description="Job Search Engine MCP (synthetic demo only)")
     parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Local HTTP port")
