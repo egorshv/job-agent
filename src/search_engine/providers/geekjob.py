@@ -2,6 +2,7 @@
 
 import json
 import re
+from copy import copy
 from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
@@ -48,6 +49,31 @@ def _text(element):
     return value
 
 
+def _title(link):
+    # Keep metadata available on the original card, but never search its text.
+    metadata = (
+        ".company, .company-name, .description, .hiring-country, .salary, .location, time, "
+        "[itemprop=hiringOrganization], [itemprop=description], [itemprop=datePosted]"
+    )
+    if link.css.match(metadata):
+        return None
+    content = copy(link)
+    for field in content.select(metadata):
+        field.extract()
+    selector = "h2, h3, .title, .position, [itemprop=title]"
+    headings = content.select(selector) or [content]
+    names = set()
+    for heading in headings:
+        # Allow inline emphasis and nested title markup, but no unknown fields.
+        for child in heading.find_all(True):
+            if not child.attrs and child.name in {"b", "strong", "em", "i", "mark", "span", "br"}:
+                continue
+            if not child.css.match(selector):
+                return None
+        names.add(_text(heading))
+    return names.pop() if len(names) == 1 else None
+
+
 def _published(card, at):
     tag = card.select_one("time[itemprop=datePosted][datetime], meta[itemprop=datePosted][content]")
     if tag:
@@ -64,14 +90,26 @@ def _market(card):
     # A city, company address or applicant residence alone does not establish hiring.
     evidence = []
     for field in card.select(".hiring-country"):
-        place = field.select_one("[itemprop=addressCountry]") or field
-        value = (place.get("content") or place.get_text(" ", strip=True)).strip()
-        value = re.sub(r"^(?:найм|страна найма|hiring)\s*:\s*", "", value, flags=re.IGNORECASE)
-        country = "RU" if value.casefold() in {"россия", "рф", "russia"} else value.upper()
-        if country not in ISO2:
-            evidence.append(GeoEvidence(kind="CONFLICT", field="geekjob.hiring"))
-            break
-        evidence.append(GeoEvidence(kind="HIRING", field="geekjob.hiring", countries=(country,)))
+        # Compare every declaration, including visible text alongside machine-readable values.
+        values = {
+            place.get("content", place.get_text(" ", strip=True))
+            for place in field.select("[itemprop=addressCountry]")
+        }
+        if field.has_attr("content"):
+            values.add(field["content"])
+        text = field.get_text(" ", strip=True)
+        if text or not values:
+            values.add(text)
+        for value in values:
+            value = re.sub(
+                r"^(?:найм|страна найма|hiring)\s*:\s*", "", value.strip(), flags=re.IGNORECASE
+            )
+            country = "RU" if value.casefold() in {"россия", "рф", "russia"} else value.upper()
+            if country not in ISO2:
+                return classify((GeoEvidence(kind="CONFLICT", field="geekjob.hiring"),))
+            evidence.append(
+                GeoEvidence(kind="HIRING", field="geekjob.hiring", countries=(country,))
+            )
     return classify(tuple(evidence))
 
 
@@ -92,10 +130,7 @@ def _card(link, url):
 
 
 def _observation(link, url, route, at, until):
-    title = link.select_one("h2, h3, .title, .position, [itemprop=title]")
-    if not title and not link.find(["div", "p"]):
-        title = link
-    name = _text(title) if title else None
+    name = _title(link)
     if not name or name.casefold() in {"подробнее", "откликнуться", "открыть вакансию"}:
         return None
     normalize_title(name)

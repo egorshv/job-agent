@@ -247,3 +247,52 @@ def test_sibling_vacancies_do_not_share_metadata():
 def test_icon_next_link_cannot_skip_a_page(label):
     with pytest.raises(Fault, match="GEEKJOB_PAGINATION"):
         parse(CARD + f'<a href="?page=3" aria-label="{label}"><b>→</b></a>')
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        'Java Developer <span class="company">Python</span>',
+        'Java <strong>Developer</strong> <span class="description">Python</span>',
+        '<h2>Java <b>Developer</b><span itemprop="hiringOrganization">Python</span></h2>',
+        '<span class="position">Java Developer</span><span class="description">Python</span>',
+        '<h3><span itemprop="title">Java Developer</span></h3>',
+        '<span class="company"><span class="title">Python</span></span>Java Developer',
+    ],
+)
+def test_title_excludes_other_fields_even_inside_the_link(content):
+    (row,) = parse(f'<a href="{JOB}">{content}</a>').observations
+    assert row.job_title == "Java Developer"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '<span class="company">Python</span>',
+        '<span itemprop="description"><b>Python</b></span>',
+        "<h2>Java Developer</h2><h3>Python Developer</h3>",
+        'Java Developer <span class="unknown">Python</span>',
+        '<h3>Java Developer <span class="unknown">Python</span></h3>',
+    ],
+)
+def test_ambiguous_or_missing_title_is_not_accepted(content):
+    with pytest.raises(Fault, match="GEEKJOB_FORMAT"):
+        parse(f'<a href="{JOB}">{content}</a>')
+
+
+@pytest.mark.parametrize(
+    "additional",
+    [
+        '<meta itemprop="addressCountry" content="DE">',
+        '<span><meta itemprop="addressCountry" content="Unknown"></span>',
+        '<span itemprop="addressCountry">DE</span>',
+        "<span>DE</span>",
+    ],
+)
+def test_nested_conflicting_hiring_data_does_not_confirm_a_market(additional):
+    html = f"""<a href="{JOB}"><h2>Java Developer</h2>
+        <span class="hiring-country">
+            <meta itemprop="addressCountry" content="RU">{additional}
+        </span></a>"""
+    (row,) = parse(html).observations
+    assert row.job_market == ()
