@@ -1,10 +1,12 @@
 """One read-only MCP tool over an immutable, in-memory demo snapshot."""
 
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
 from mcp import types
 from mcp.server import Server
+from mcp.shared import session
 from pydantic import Field, ValidationError
 
 from search_engine.bootstrap import now
@@ -87,7 +89,15 @@ def _error(code: str) -> types.CallToolResult:
     return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=code)])
 
 
+def _exclude_session_payloads(record: logging.LogRecord) -> bool:
+    # SDK 1.x also logs malformed requests directly to the root logger. Filter
+    # only records originating in its session module, leaving other logs intact.
+    return record.pathname != session.__file__
+
+
 def create_server() -> Server:
+    logging.getLogger("mcp").setLevel(logging.CRITICAL)
+    logging.getLogger().addFilter(_exclude_session_payloads)
     server = Server("job-search-demo", version="0.1.0")
     snapshot = _demo_snapshot()
 
