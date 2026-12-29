@@ -134,6 +134,28 @@ def test_board_templates_require_only_valid_employers(name, boards):
             CareerAccess.model_validate_json(json.dumps({"boards": invalid}))
 
 
+def test_remote_board_templates_load_as_distinct_employers(tmp_path, monkeypatch):
+    from search_engine.stand import sources
+
+    examples = Path(__file__).resolve().parents[2] / "ops/examples"
+    monkeypatch.setattr(sources, "ACCESS", tmp_path)
+    slugs, employers = set(), set()
+    for suffix in ("", "-remote"):
+        for pid, name in (("P16", "greenhouse"), ("P17", "lever"), ("P18", "ashby")):
+            raw = (examples / f"{name}{suffix}.json").read_bytes()
+            (tmp_path / f"{name}.json").write_bytes(raw)
+            boards = sources.configured(pid).boards
+            # Check the ordered pairs before a JSON decoder can collapse duplicate keys.
+            assert json.loads(raw, object_pairs_hook=list) == [("boards", list(boards.items()))]
+            assert 1 <= len(boards) <= 8
+            for slug, company in boards.items():
+                key = " ".join(company.casefold().split())
+                assert slug.casefold() not in slugs
+                assert key not in employers
+                slugs.add(slug.casefold())
+                employers.add(key)
+
+
 def test_local_uses_only_search_permission_and_returns_all_synthetic_routes():
     registry = Registry.synthetic([HR, HH, SEARCH, XML])
     policy = FixturePolicy(blocked="fetch")
