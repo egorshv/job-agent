@@ -74,17 +74,20 @@ async def check_search(client):
     assert unknown.isError and [block.text for block in unknown.content] == ["UNKNOWN_TOOL"]
 
 
-def test_stdio():
+def test_stdio(capfd):
     async def run():
         server = StdioServerParameters(command=sys.executable, args=["-m", "search_engine.mcp"])
         async with (
             asyncio.timeout(30),
-            stdio_client(server) as (read, write),
+            stdio_client(server, errlog=sys.stderr) as (read, write),
             ClientSession(read, write) as client,
         ):
             await check_search(client)
 
     asyncio.run(run())
+    stderr = capfd.readouterr().err
+    assert "do-not-echo" not in stderr
+    assert "do_not_echo" not in stderr
 
 
 def test_streamable_http_via_https_proxy():
