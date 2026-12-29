@@ -14,6 +14,8 @@ docker compose up
 
 **[Greenhouse, Lever и Ashby](docs/job-search-engine/local-stand.md#карьерные-api)** позволяют искать вакансии выбранных компаний без ключа и подписки Hirify. Для каждой платформы укажите только список компаний `boards` в отдельном локальном файле. Запустите поиск в Live.
 
+Для [удалённой работы по всему миру или из стран СНГ](docs/job-search-engine/remote-employers.md) есть три дополнительных шаблона на 24 компании. В подборке указаны страны и ссылки на примеры вакансий. У одной компании могут быть разные условия найма.
+
 Himalayas доступен сразу. Для Remote-job.ru нужна согласованная XML-выгрузка, для HeadHunter — уведомления автопоиска в выделенном Gmail. Для **[Remocate](docs/job-search-engine/local-stand.md#remocate)** выберите каталог или еженедельный дайджест Gmail в `.search-access/remocate.json`. Для **[Telegram](docs/job-search-engine/local-stand.md#telegram)** укажите публичные каналы в локальном файле `.search-access/telegram.json`. Бот, токен и вход в аккаунт не нужны. Временная база очищается при остановке. Используйте стенд только на своём компьютере.
 
 [Инструкция и проверка Live](docs/job-search-engine/local-stand.md) · [Передача работы следующему агенту](docs/job-search-engine/handoff.md)
