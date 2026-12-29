@@ -8,6 +8,7 @@ from secrets import token_urlsafe
 import httpx
 import pytest
 from mcp import ClientSession, StdioServerParameters, stdio_client
+from mcp.client.stdio import get_default_environment
 from mcp.client.streamable_http import streamable_http_client
 from starlette.testclient import TestClient
 
@@ -18,6 +19,7 @@ QUERY = {
     "title_keywords": ["Python Developer", "Python-разработчик"],
     "exclude_keywords": ["Junior"],
 }
+MALFORMED = {"name": "search_jobs", "arguments": "FAKE_MARKER"}
 
 
 async def search(client, **arguments):
@@ -90,6 +92,49 @@ def test_stdio(capfd):
     assert "do_not_echo" not in stderr
 
 
+def test_stdio_malformed_arguments_do_not_leak():
+    # Bypass ClientSession's local argument validation to exercise the server's SDK.
+    def message(method, **fields):
+        return (json.dumps({"jsonrpc": "2.0", "method": method, **fields}) + "\n").encode()
+
+    async def run():
+        pipe = asyncio.subprocess.PIPE
+        server = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "search_engine.mcp",
+            stdin=pipe,
+            stdout=pipe,
+            stderr=pipe,
+            env=get_default_environment(),
+        )
+        try:
+            async with asyncio.timeout(30):
+                init = {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "qa", "version": "1"},
+                }
+                server.stdin.write(message("initialize", id=1, params=init))
+                ready = await server.stdout.readline()
+                assert "result" in json.loads(ready)
+                stdout, stderr = await server.communicate(
+                    message("notifications/initialized")
+                    + message("tools/call", id=2, params=MALFORMED)
+                )
+                assert server.returncode == 0
+                response = json.loads(stdout)
+                assert response["id"] == 2 and response["error"]["code"] == -32602
+                assert b"FAKE_MARKER" not in stdout
+                assert b"FAKE_MARKER" not in stderr
+        finally:
+            if server.returncode is None:
+                server.kill()
+                await server.wait()
+
+    asyncio.run(run())
+
+
 def test_streamable_http_via_https_proxy():
     async def run():
         token = token_urlsafe()
@@ -108,7 +153,7 @@ def test_streamable_http_via_https_proxy():
     asyncio.run(run())
 
 
-def test_http_access_and_body_limits():
+def test_http_access_and_body_limits(caplog):
     token = token_urlsafe()
     auth = {"Authorization": f"Bearer {token}"}
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
@@ -125,6 +170,11 @@ def test_http_access_and_body_limits():
         large = client.post("/mcp", json=request | {"params": {"cursor": "x" * 65536}})
         assert large.status_code == 413
         assert client.post("/mcp", json=request).status_code == 200
+        caplog.clear()
+        bad = client.post("/mcp", json=request | {"method": "tools/call", "params": MALFORMED})
+        assert bad.json()["error"]["code"] == -32602
+        assert "FAKE_MARKER" not in bad.text
+        assert "FAKE_MARKER" not in caplog.text
 
 
 @pytest.mark.parametrize("token", ["", "x" * 31])
