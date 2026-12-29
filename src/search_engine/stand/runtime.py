@@ -1,24 +1,22 @@
 """Private, disposable workstation. No production credentials, subscription or delivery."""
 
-import json
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
-from uuid import NAMESPACE_URL, uuid5
 
 import sqlalchemy as sa
 
 from search_engine.bootstrap import Service, now
 from search_engine.bootstrap.access import Credentials
+from search_engine.bootstrap.demo import CASES, ROUTES, SOURCES, demo_observations
 from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import Permits
 from search_engine.bootstrap.scheduled import ScheduledRead
 from search_engine.domain.freshness import DAILY_DIGEST, WEEKLY_DIGEST
 from search_engine.policy import BASE_FIELDS, Grant, Policy
-from search_engine.ports import Observation, Route
+from search_engine.ports import Route
 from search_engine.providers import Registry
 from search_engine.providers.himalayas import FIELDS as HIMALAYAS_FIELDS
 from search_engine.providers.local_jobs import read_feed, read_mail
@@ -41,59 +39,15 @@ from search_engine.storage.ingest import seed
 from search_engine.storage.lifecycle import purge
 from search_engine.transport.http import Fault
 
+__all__ = ["CASES", "ROUTES", "SOURCES", "demo_service", "live_service", "start"]
+
 DATABASE = "postgresql+psycopg://postgres@/search_local?host=/var/run/postgresql"
-CASES = json.loads(
-    (Path(__file__).resolve().parents[3] / "docs/job-search-engine/contracts/cases.json").read_text(
-        encoding="utf-8"
-    )
-)
-SOURCES = {"P12": "Himalayas", "P02": "Hirify", "P03": "HeadHunter", "P14": "Remote-job.ru"}
-DEMO_AGES_HOURS = (6, 30, 72, 144, 192)
-ROUTES = {
-    p: Route(provider_id=p, channel=c, policy_revision="synthetic-v1")
-    for p, c in {"P12": "REST", "P02": "REST", "P03": "EMAIL", "P14": "XML"}.items()
-}
-COMPANIES = (
-    "Каскад",
-    "Север",
-    "Northstar",
-    "Orbit Labs",
-    "Forma AI",
-    "Lumen",
-    "Aspect",
-    "Маяк",
-    "Forma",
-    "Орион",
-    "Спектр",
-    "Tandem",
-    "Точка",
-    "Vertex",
-    "Layers",
-    "Контур",
-)
 
 
 def demo_service(db):
     at = now()
     policy = Policy.synthetic("demo", ROUTES.values(), at)
-    rows = [
-        Observation(
-            route=ROUTES[provider],
-            source_key=key,
-            job_id=uuid5(NAMESPACE_URL, "https://example.org/jobs/" + job),
-            identity_keys=(("ats:synthetic", job),),
-            job_title=title,
-            company_name=COMPANIES[int(job[1:]) - 1],
-            job_market=tuple(markets),
-            market_reason="EXPLICIT_HIRING_COUNTRY" if markets else "NO_EVIDENCE",
-            published_at=at - timedelta(hours=DEMO_AGES_HOURS[index % len(DEMO_AGES_HOURS)]),
-            collected_at=at,
-            valid_until=at + timedelta(days=365) if fresh == "FRESH" else at,
-            retain_until=at + timedelta(days=365),
-        )
-        for index, (key, job, provider, markets, title, fresh) in enumerate(CASES["corpus"])
-    ]
-    seed(db, "demo", rows, at, policy)
+    seed(db, "demo", demo_observations(at), at, policy)
     return Service(
         db, credentials=Credentials({}), registry=Registry.synthetic(ROUTES.values()), policy=policy
     )
