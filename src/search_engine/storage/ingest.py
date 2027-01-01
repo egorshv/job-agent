@@ -288,6 +288,7 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
             counts["unchanged" if seen[key] == fingerprint else "identity_conflict"] += 1
             continue
         seen[key] = fingerprint
+        expiry = min(o.retain_until, until)
         if closing:
             _close_publication(conn, owner, lid, o.collected_at)
         elif old:
@@ -297,13 +298,17 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
             if old.content_hash == fingerprint and not newer_feed:
                 counts["unchanged"] += 1
                 if o.collected_at > old.last_seen_at:
+                    # A new Remote OK feed read starts its own eight-hour window.
+                    # Existing snapshots keep their original deadlines.
+                    if page.route.provider_id != "ROK":
+                        expiry = min(old.retain_until, expiry)
                     conn.execute(
                         t.observation.update()
                         .where(obs.owner == owner, obs.observation_id == old.observation_id)
                         .values(
                             last_seen_at=o.collected_at,
                             valid_until=o.valid_until,
-                            retain_until=min(old.retain_until, o.retain_until, until),
+                            retain_until=expiry,
                         )
                     )
                 continue
@@ -344,7 +349,6 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
                     "reason": "STRONG_KEY" if terms else "PUBLICATION",
                 }
             )
-        expiry = min(o.retain_until, until)
         mapped = o.model_copy(update={"job_id": chosen, "retain_until": expiry})
         inserts[t.observation].append(
             {
