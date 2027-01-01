@@ -4,12 +4,18 @@ import asyncio
 import json
 import sys
 from collections import deque
+from contextlib import nullcontext
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
+from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from mcp import ClientSession, StdioServerParameters, stdio_client
+
+from search_engine import stand as local_stand
+from search_engine.mcp import __main__ as cli
 
 pytestmark = pytest.mark.anyio
 RUN_ID = "860b03f6-222b-4c55-971d-ebcc8ff4c635"
@@ -48,7 +54,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         self.server.calls.append((self.command, self.path, json.loads(body) if body else None))
-        if self.headers.get("X-Search-Stand") != "1" or not self.server.replies:
+        if (
+            self.headers.get_all("X-Search-Stand") != [self.server.expected_header]
+            or not self.server.replies
+        ):
             self.send_error(403)
             return
         status, payload = self.server.replies.popleft()
@@ -80,6 +89,7 @@ def anyio_backend():
 @pytest.fixture
 def stand(tmp_path):
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.expected_header = "1"
         server.calls = []
         server.replies = deque()
         server.access = tmp_path / "delivery.json"
@@ -233,3 +243,58 @@ async def test_live_never_falls_back_or_exposes_failed_responses(client, stand):
         "count": 0,
         "items": [],
     }
+
+
+@pytest.mark.parametrize("channel", ["HTML", "EMAIL"])
+async def test_mcp_pins_p13_channel_on_submission_and_poll(client, stand, channel):
+    grants = {"P12": GRANT, "P13": GRANT | {"channel": channel}}
+    stand.access.write_text(json.dumps(ACCESS | {"sources": grants}))
+    stand.expected_header = f"mcp-p13-{channel}"
+    sources = ["P12", "P13"]
+    result = {"mode": "live", "id": RUN_ID, "sources": sources, "status": "COMPLETED", "items": []}
+    stand.replies.extend([queued(*sources), (200, result)])
+    data = await call(client, LIVE | {"sources": sources})
+    assert data == {"mode": "live", "status": "COMPLETED", "count": 0, "items": []}
+    assert [(method, path) for method, path, _ in stand.calls] == [
+        ("POST", RUNS),
+        ("GET", f"{RUNS}/{RUN_ID}?source=P12&source=P13"),
+    ]
+
+
+@pytest.mark.parametrize(("active", "other"), [("HTML", "EMAIL"), ("EMAIL", "HTML")])
+def test_stand_checks_channel_before_first_enqueue_and_before_read(monkeypatch, active, other):
+    public, private = Mock(), Mock()
+    private.ingestion.permits.route.channel = active
+    public.get.return_value.finished_at = private.get.return_value.finished_at = None
+    services = {"live": public, "live_p13": private}
+    monkeypatch.setattr(local_stand, "readiness", lambda services, pid: None)
+    app = local_stand.create_app(lambda: nullcontext((services, [])))
+    body = QUERY | {"sources": ["P12", "P13"], "public_read": True, "private_read": True}
+    with TestClient(app, base_url="http://localhost") as http:
+        wrong = {"X-Search-Stand": f"mcp-p13-{other}"}
+        assert http.post(RUNS, json=body, headers=wrong).status_code == 403
+        public.submit_normalized.assert_not_called()
+        private.submit_normalized.assert_not_called()
+        for previous, header in enumerate((f"mcp-p13-{active}", "1")):
+            headers = {"X-Search-Stand": header}
+            response = http.post(RUNS, json=body, headers=headers)
+            assert response.status_code == 202
+            path = "/api/" + response.json()["path"]
+            assert http.get(path, headers=wrong).status_code == 403
+            assert public.get.call_count == private.get.call_count == previous
+            assert http.get(path, headers=headers).status_code == 200
+
+
+def test_http_rejects_live_access_before_startup(monkeypatch, tmp_path, capsys):
+    access = tmp_path / "delivery.json"
+    access.write_text(json.dumps(ACCESS))
+    launch = Mock()
+    monkeypatch.setattr(cli.uvicorn, "run", launch)
+    monkeypatch.setenv("SEARCH_MCP_TOKEN", "x" * 32)
+    monkeypatch.delenv("SEARCH_MCP_PUBLIC_HOST", raising=False)
+    monkeypatch.setattr(sys, "argv", ["mcp", "--transport", "http", "--live-access", str(access)])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "unrecognized arguments" not in capsys.readouterr().err
+    launch.assert_not_called()
