@@ -6,6 +6,8 @@ import json
 import os
 import ssl
 import time
+import warnings
+from getpass import GetPassWarning, getpass
 from pathlib import Path
 from uuid import UUID
 
@@ -14,14 +16,15 @@ PORT = int(os.environ.get("SE_PORT", "18443"))
 TLS = ssl.create_default_context(cafile=str(ROOT / "cert"))
 
 
-def request(path, body=None):
+def request(path, body=None, *, token=None):
     client = http.client.HTTPSConnection("127.0.0.1", PORT, context=TLS, timeout=4)
     try:
         headers = {
-            "Authorization": "Bearer " + (ROOT / "operator").read_text().strip(),
             "Content-Type": "application/json",
             "X-Refresh-Mode": "local",
         }
+        if token:
+            headers["Authorization"] = "Bearer " + token
         client.request(
             "POST" if body else "GET",
             path,
@@ -45,9 +48,19 @@ def main():
         raise SystemExit("service unavailable")
     if args.mode == "ready":
         print("healthy and ready over TLS")
-    elif args.mode == "enqueue":
+        return
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)
+        try:
+            password = getpass("Password for local: ")
+        except (EOFError, GetPassWarning):
+            parser.error("A private interactive terminal is required")
+    token = request("/v1/auth/login", {"username": "local", "password": password})["access_token"]
+    if args.mode == "enqueue":
         result = request(
-            "/v1/search-runs", {"market": "RU", "title_keywords": ["Synthetic Engineer"]}
+            "/v1/search-runs",
+            {"market": "RU", "title_keywords": ["Synthetic Engineer"]},
+            token=token,
         )
         if result["status"] != "QUEUED":
             raise SystemExit("expected queued run")
@@ -56,7 +69,7 @@ def main():
         if not args.id:
             parser.error("expected a run id")
         for _ in range(100):
-            state = request("/v1/search-runs/" + str(args.id))["status"]
+            state = request("/v1/search-runs/" + str(args.id), token=token)["status"]
             if state == "BLOCKED":
                 print("worker completed with all real routes blocked")
                 return

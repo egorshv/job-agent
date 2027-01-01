@@ -43,10 +43,9 @@ services:
     environment:
       SEARCH_HOST: 0.0.0.0
       SEARCH_DATABASE_URL_FILE: /run/secrets/db_api_url
-      SEARCH_OPERATOR_TOKEN_FILE: /run/secrets/operator
-      SEARCH_RECIPIENT_TOKEN_FILE: /run/secrets/recipient
+      SEARCH_JWT_SECRET_FILE: /run/secrets/jwt_signing_key
       SEARCH_CURSOR_SECRET_FILE: /run/secrets/cursor
-    secrets: [db_api_url, operator, recipient, cursor]
+    secrets: [db_api_url, jwt_signing_key, cursor]
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck:
@@ -99,8 +98,7 @@ secrets:
   db_owner_url: {file: "${SE_SECRETS}/db_owner_url"}
   db_api_url: {file: "${SE_SECRETS}/db_api_url"}
   db_worker_url: {file: "${SE_SECRETS}/db_worker_url"}
-  operator: {file: "${SE_SECRETS}/operator"}
-  recipient: {file: "${SE_SECRETS}/recipient"}
+  jwt_signing_key: {file: "${SE_SECRETS}/jwt_signing_key"}
   cursor: {file: "${SE_SECRETS}/cursor"}
   key: {file: "${SE_SECRETS}/key"}
   cert: {file: "${SE_SECRETS}/cert"}

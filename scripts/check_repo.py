@@ -36,6 +36,7 @@ SERVICE_SECRETS = {
     "db_api_url",
     "db_worker_url",
     "backup_key",
+    "jwt_signing_key",
     "operator",
     "recipient",
     "cursor",

@@ -12,7 +12,6 @@ from uuid import NAMESPACE_URL, uuid5
 import sqlalchemy as sa
 
 from search_engine.bootstrap import Service, now
-from search_engine.bootstrap.access import Credentials
 from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import Permits
 from search_engine.bootstrap.scheduled import ScheduledRead
@@ -95,7 +94,7 @@ def demo_service(db):
     ]
     seed(db, "demo", rows, at, policy)
     return Service(
-        db, credentials=Credentials({}), registry=Registry.synthetic(ROUTES.values()), policy=policy
+        db, credentials=None, registry=Registry.synthetic(ROUTES.values()), policy=policy
     )
 
 
@@ -218,7 +217,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         )
     return Service(
         db,
-        credentials=Credentials({}),
+        credentials=None,
         registry=Registry.local_pilot(route),
         policy=Policy(grants),
         ingestion=ingestion,

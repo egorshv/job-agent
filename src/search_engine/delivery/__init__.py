@@ -180,9 +180,11 @@ def project(service, actor, run_id, cursor):
         1,
         snapshot.expires_at.isoformat(),
         digest.hexdigest(),
-        service.page_size,
+        actor.settings.page_size,
     ]
-    index, following = _window(cursor, service.cursor_secret, scope, len(groups), service.page_size)
+    index, following = _window(
+        cursor, service.cursor_secret, scope, len(groups), actor.settings.page_size
+    )
     page = {
         "version": "1.0",
         "search_run_id": str(run_id),

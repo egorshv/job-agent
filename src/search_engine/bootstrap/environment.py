@@ -7,8 +7,7 @@ def settings(env):
     cfg = dict(env)
     for name in (
         "SEARCH_DATABASE_URL",
-        "SEARCH_OPERATOR_TOKEN",
-        "SEARCH_RECIPIENT_TOKEN",
+        "SEARCH_JWT_SECRET",
         "SEARCH_CURSOR_SECRET",
         "HIMALAYAS_API_KEY",
     ):

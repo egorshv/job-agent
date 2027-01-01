@@ -40,10 +40,8 @@ def configure(env, *, worker=False):
             options.update(
                 ingestion=LiveSearch(engine, permits, now, cfg.get("HIMALAYAS_API_KEY") or None)
             )
-    auth = Credentials.from_env({} if worker else cfg)
+    auth = None if worker else Credentials.from_env(cfg)
     secret = cfg.get("SEARCH_CURSOR_SECRET") or None
-    if cfg.get("SEARCH_RECIPIENT_TOKEN") and not worker and not secret:
-        raise ValueError("Recipient requires a cursor signing secret")
     return Service(
         engine, credentials=auth, cursor_secret=secret.encode() if secret else None, **options
     )

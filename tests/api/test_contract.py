@@ -11,7 +11,20 @@ from search_engine.ports.memory import DenyAll, EmptyRegistry, MemoryStore, NoNe
 
 def test_openapi_resolves_all_references():
     document = spec()
-    assert len(document["paths"]) == 4
+    from search_engine.api import create_app
+
+    actual = {
+        (route.path, method.lower())
+        for route in create_app(None).routes
+        if route.path not in ("/health", "/ready")
+        for method in route.methods
+    }
+    assert actual == {(path, method) for path, ops in document["paths"].items() for method in ops}
+    assert document["components"]["securitySchemes"]["jwt"]["bearerFormat"] == "JWT"
+    for path, methods in document["paths"].items():
+        for op in methods.values():
+            expected = [] if path == "/v1/auth/login" else [{"jwt": []}]
+            assert op.get("security", document["security"]) == expected
 
     def resolve(node):
         if isinstance(node, dict):
