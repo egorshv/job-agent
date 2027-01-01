@@ -171,8 +171,9 @@ def test_private_sources_require_current_approval(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
 
 
+@pytest.mark.parametrize("host", ["remoteok.com", "RemoteOK.com"])
 @patch("search_engine.bootstrap.datetime")
-def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch):
+def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch, host):
     at = datetime(2026, 12, 29, 12, tzinfo=UTC)
     clock.now.return_value = at
     until = at + timedelta(hours=5)
@@ -188,7 +189,7 @@ def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch):
             "location": location,
             "date": stamp.isoformat(),
             "epoch": int(stamp.timestamp()),
-            "url": f"https://remoteok.com/remote-jobs/remote-python-engineer-example-{key}",
+            "url": f"https://{host}/remote-jobs/remote-python-engineer-example-{key}",
             "apply_url": "https://example.org/private-value",
             "description": "private-value",
         }
@@ -213,7 +214,7 @@ def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch):
         assert spec["selectable_market"] and spec["market"] == "INTERNATIONAL"
         assert spec["minutes"] == 240 and not calls
         first = check.check(True, check.BY_NAME["remoteok"], ["Python"])
-        assert first["ok"] and first["source"] == "remoteok"
+        assert first["ok"] and first["source"] == "remoteok", first["warnings"]
         assert first["received"] == 4 and first["attempts"] == 1
         assert first["verified_now"] == first["unique"] == first["unknown_market_matches"] == 1
         cached = search()
