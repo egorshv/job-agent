@@ -46,6 +46,14 @@ LIVE = {
         f"В Himalayas отправятся до {MAX_LIVE_TERMS} поисковых фраз. "
         "Проверим до 12 карточек с первых страниц.",
     ),
+    "ROK": Pilot(
+        "remoteok",
+        "Remote OK",
+        "INTERNATIONAL",
+        ("Engineer", "Developer", "Python"),
+        "В Remote OK проверим последние вакансии из ленты. Поисковые фразы остаются на компьютере.",
+        selectable_market=True,
+    ),
     "P14": Pilot(
         "remote-job",
         "Remote-job.ru",
@@ -95,6 +103,10 @@ class ApprovedAccess(SourceSettings):
         if self.basis.strip() == "synthetic-v1":
             raise ValueError("Real authorization required")
         return self
+
+
+class RemoteOKAccess(ApprovedAccess):
+    """A single fixed public feed. No credentials or operator-provided URLs."""
 
 
 class TelegramAccess(SourceSettings):
@@ -188,6 +200,7 @@ class RemocateMail(ApprovedAccess):
 
 
 _CONFIGS = {
+    "ROK": TypeAdapter(RemoteOKAccess),
     "P14": TypeAdapter(FeedAccess),
     "P03": TypeAdapter(MailAccess),
     "P13": TypeAdapter(RemocateCatalog | RemocateMail),

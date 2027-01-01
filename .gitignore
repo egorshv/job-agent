@@ -230,11 +230,13 @@ gmail.token
 client_secret*.json
 hh.json
 remote-job.json
+remoteok.json
 remocate.json
 remocate-mail.json
 telegram.json
 !/ops/examples/hh.json
 !/ops/examples/remote-job.json
+!/ops/examples/remoteok.json
 !/ops/examples/remocate.json
 !/ops/examples/remocate-mail.json
 !/ops/examples/telegram.json

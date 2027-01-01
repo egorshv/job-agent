@@ -28,7 +28,7 @@ from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P13", "P14", "TG"]
+type Source = Literal["P12", "P02", "P03", "P13", "P14", "TG", "ROK"]
 
 
 class Search(BaseModel):
@@ -125,12 +125,10 @@ def view(service, mode, run, source=None):
             )
             if source == "P12":
                 item["location_requirements"] = row.location_requirements
-            elif source == "P13":
-                item.update(
-                    work_format=row.work_format,
-                    relocation_required=row.relocation_required,
-                    job_location=row.job_location,
-                )
+            elif source in ("P13", "ROK"):
+                item.update(work_format=row.work_format, job_location=row.job_location)
+                if source == "P13":
+                    item["relocation_required"] = row.relocation_required
         return item
 
     items = [

@@ -24,6 +24,8 @@ from search_engine.providers.himalayas import FIELDS as HIMALAYAS_FIELDS
 from search_engine.providers.local_jobs import read_feed, read_mail
 from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
 from search_engine.providers.remocate import read_catalog
+from search_engine.providers.remoteok import FIELDS as REMOTEOK_FIELDS
+from search_engine.providers.remoteok import read_remoteok
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, read_telegram
 from search_engine.stand.sources import (
     LIVE,
@@ -31,6 +33,7 @@ from search_engine.stand.sources import (
     MailAccess,
     RemocateCatalog,
     RemocateMail,
+    RemoteOKAccess,
     TelegramAccess,
     configured,
     service_key,
@@ -113,6 +116,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         access = configured(provider)
     if not (
         (provider == "P12" and access is None)
+        or (provider == "ROK" and isinstance(access, RemoteOKAccess))
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
         or (provider == "P13" and isinstance(access, (RemocateCatalog, RemocateMail)))
@@ -121,6 +125,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         raise Fault("CONFIG_INVALID")
     if provider == "P13":
         channel = access.channel
+    elif provider == "ROK":
+        channel = "REST"
     elif provider == "TG":
         channel = "HTML"
     else:
@@ -140,6 +146,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         end = min(end, access.approved_until)
     if provider == "P12":
         fields = HIMALAYAS_FIELDS
+    elif provider == "ROK":
+        fields = REMOTEOK_FIELDS
     elif provider == "P13":
         fields = REMOCATE_FIELDS
     else:
@@ -169,6 +177,9 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         if provider == "P14":
             limits = LocalLimits(route, grants, 1, 6)
             interval = timedelta(hours=access.interval_hours)
+        elif provider == "ROK":
+            limits = LocalLimits(route, grants, 1, 6)
+            interval = timedelta(hours=4)
         elif provider == "TG":
             limits = LocalLimits(route, grants, TELEGRAM_PER_MINUTE, 600)
             interval = timedelta(minutes=access.interval_minutes)
@@ -189,6 +200,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             check_access()
             if provider == "P14":
                 return read_feed(http, cursor, access)
+            if provider == "ROK":
+                return read_remoteok(http, check_access=check_access)
             history = WEEKLY_DIGEST if fetch_scope == "week" else DAILY_DIGEST
             if provider == "TG":
                 return read_telegram(

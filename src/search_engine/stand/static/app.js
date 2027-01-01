@@ -35,6 +35,7 @@ const errors = {
   REMOCATE_FORMAT:'В каталоге Remocate не распознаны карточки вакансий. Проверьте категорию и формат страницы.',
   REMOCATE_PAGINATION:'Страницы Remocate повторяются или ссылка на следующую страницу изменилась. Загрузка остановлена.',
   REMOCATE_PAGE_LIMIT:'В каталоге есть ещё вакансии. Достигнут лимит страниц из remocate.json.',
+  REMOTEOK_FORMAT:'В ленте Remote OK не удалось распознать вакансии. Проверьте формат ответа API.',
   TELEGRAM_FORMAT:'Не удалось разобрать страницу Telegram. Проверьте название канала и доступность публичного предпросмотра.',
   NO_RECENT_POSTS:'На просмотренных страницах нет свежих распознанных вакансий.',
   DIGEST_LINK_ONLY:'Письмо содержит ссылку на подборку без карточек вакансий.',
@@ -166,6 +167,7 @@ function dateHint() {
   const hints = [];
   if (live && $('period').value) {
     if (ids.includes('P12')) hints.push('Для Himalayas учитываем дату обновления.');
+    if (ids.includes('ROK')) hints.push('Для Remote OK учитываем дату публикации.');
     if (ids.includes('P03')) hints.push('Для HeadHunter учитываем дату письма.');
     if (ids.includes('P13')) hints.push(settings.live.P13.channel==='EMAIL'
       ? 'Для Remocate учитываем дату письма.'
@@ -304,7 +306,7 @@ function job(item) {
   if (live) {
     if (himalayas) extra.append(pair('Требования к локации',
       locations ? locations.join(', ') || 'Кандидаты из любой страны' : 'Не указаны'));
-    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
+    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на',ROK:'Получено из ленты'}[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
     links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),
