@@ -40,19 +40,127 @@ def test_catalogue_agrees_with_inventory_and_never_activates_by_default():
     root = Path(__file__).resolve().parents[2]
     with (root / "docs/job-search-engine/capabilities.csv").open(encoding="utf-8-sig") as file:
         matrix = list(csv.DictReader(file))
-    for item, source in zip(data, matrix, strict=True):
+    assert len(data) == 15
+    for item, source in zip(data, matrix[:15], strict=True):
         assert item["provider_id"] == source["Provider ID"]
         assert item["name"] == source["Provider Name"]
         assert item["readiness"] == source["Readiness Status"]
         assert item["fallback"] and item["limitation"] and not item["production_enabled"]
         assert bool(item["endpoints"]) == (item["readiness"] != "MANUAL_ONLY")
         assert all(path["health"] == "DISABLED" for path in item["endpoints"])
+    for pid, source in zip(("P16", "P17", "P18"), matrix[15:], strict=True):
+        assert pid == source["Provider ID"]
+        route = Route(provider_id=pid, channel="REST", policy_revision="local-test")
+        (item,) = Registry.local_pilot(route).describe()
+        assert item["provider_id"] == pid and item["name"] == source["Provider Name"]
+        assert item["readiness"] == source["Readiness Status"]
+        assert item["fallback"] and item["limitation"] and not item["production_enabled"]
+        (endpoint,) = item["endpoints"]
+        assert endpoint["pilot"] and endpoint["health"] == "READY"
+        assert endpoint["channel"] == "REST" and endpoint["capability"] == "FEED"
     policy = FixturePolicy()
     plans = Registry().plan("test", QUERY, "fresh", NOW, policy)
     assert sum(plan.reason == "MANUAL_ONLY" for plan in plans) == 8
     assert plans[1].reason == "ORIGIN_ISOLATION_REQUIRED"
     assert not any(plan.selected for plan in plans)
     assert not policy.operations
+
+
+@pytest.mark.parametrize(
+    "name,boards",
+    [
+        (
+            "greenhouse",
+            {
+                "cloudflare": "Cloudflare",
+                "gitlab": "GitLab",
+                "grafanalabs": "Grafana Labs",
+                "discord": "Discord",
+                "canonical": "Canonical",
+                "figma": "Figma",
+                "anthropic": "Anthropic",
+                "reddit": "Reddit",
+            },
+        ),
+        (
+            "lever",
+            {
+                "zoox": "Zoox",
+                "palantir": "Palantir Technologies",
+                "binance": "Binance",
+                "jumpcloud": "JumpCloud",
+                "magnetforensics": "Magnet Forensics",
+                "finix": "Finix",
+                "matchgroup": "Match Group",
+                "osaro": "OSARO",
+            },
+        ),
+        (
+            "ashby",
+            {
+                "linear": "Linear",
+                "notion": "Notion",
+                "supabase": "Supabase",
+                "ramp": "Ramp",
+                "replit": "Replit",
+                "sentry": "Sentry",
+                "vanta": "Vanta",
+                "perplexity": "Perplexity",
+            },
+        ),
+    ],
+)
+def test_board_templates_require_only_valid_employers(name, boards):
+    from search_engine.stand.sources import CareerAccess
+
+    root = Path(__file__).resolve().parents[2]
+    raw = (root / "ops/examples" / f"{name}.json").read_text(encoding="utf-8")
+    # BOARD_SKIPPED_N refers to the position in the file. Keep duplicate keys visible too.
+    expected_pairs = list(boards.items())
+    assert json.loads(raw, object_pairs_hook=list) == [("boards", expected_pairs)]
+    assert list(CareerAccess.model_validate_json(raw).boards.items()) == expected_pairs
+    for extra in ({"basis": "old"}, {"approved_until": "2030-01-01T00:00:00Z"}, {"url": "x"}):
+        with pytest.raises(ValueError):
+            CareerAccess.model_validate_json(json.dumps({"boards": boards, **extra}))
+    for invalid in (
+        {},
+        {**boards, "ninth": "Ninth Employer"},
+        {"a": "First", "A": "Second"},
+        {"alpha": "   "},
+        {"a%2fb": "Alpha"},
+        {"a": "https://example.org"},
+    ):
+        with pytest.raises(ValueError):
+            CareerAccess.model_validate_json(json.dumps({"boards": invalid}))
+
+
+def test_remote_board_templates_load_as_distinct_employers(tmp_path, monkeypatch):
+    from search_engine.stand import sources
+
+    # BOARD_SKIPPED_N refers to the employer's position in the selected template.
+    remote_slugs = {
+        "greenhouse": "infaticaltd xntltd memx infuse okx boosta agency enveritas",
+        "lever": "xsolla provectus planner5d rws collabora metabase vrchat nibiru",
+        "ashby": "everai salmon-group sensor-tower gr8-tech pragmatike railway inferact flipper",
+    }
+    examples = Path(__file__).resolve().parents[2] / "ops/examples"
+    monkeypatch.setattr(sources, "ACCESS", tmp_path)
+    slugs, employers = set(), set()
+    for suffix in ("", "-remote"):
+        for pid, name in (("P16", "greenhouse"), ("P17", "lever"), ("P18", "ashby")):
+            raw = (examples / f"{name}{suffix}.json").read_bytes()
+            (tmp_path / f"{name}.json").write_bytes(raw)
+            boards = sources.configured(pid).boards
+            # Check the ordered pairs before a JSON decoder can collapse duplicate keys.
+            assert json.loads(raw, object_pairs_hook=list) == [("boards", list(boards.items()))]
+            if suffix == "-remote":
+                assert list(boards) == remote_slugs[name].split()
+            for slug, company in boards.items():
+                key = " ".join(company.casefold().split())
+                assert slug.casefold() not in slugs
+                assert key not in employers
+                slugs.add(slug.casefold())
+                employers.add(key)
 
 
 def test_local_uses_only_search_permission_and_returns_all_synthetic_routes():

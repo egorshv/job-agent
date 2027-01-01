@@ -9,6 +9,7 @@ from search_engine.policy import Policy
 from search_engine.ports import Observation, Query, Route, Snapshot, SnapshotGone
 from search_engine.ports.memory import MemoryStore
 from search_engine.search import Engine
+from search_engine.search.matching import listing_date
 from search_engine.storage import PostgresStore
 from search_engine.storage.ingest import seed
 
@@ -144,3 +145,42 @@ def test_period_uses_snapshot_time_before_market_and_grouping(hours):
     filtered = Engine.evaluate(query.model_copy(update={"market": "RU"}), snapshot)
     assert [e.reason for e in filtered.evidence].count("MARKET_UNKNOWN") == 2
     assert not filtered.results
+
+
+@pytest.mark.parametrize(
+    ("provider", "field", "kind"),
+    [
+        ("P16", "updated_at", "updated"),
+        ("P17", "published_at", "published"),
+        ("P18", "published_at", "published"),
+    ],
+)
+def test_career_board_period_uses_source_date_only(provider, field, kind):
+    cutoff = NOW - timedelta(hours=24)
+    recent = cutoff + timedelta(seconds=1)
+    route = Route(provider_id=provider, channel="REST", policy_revision="v1")
+    rows = tuple(
+        Observation(
+            observation_id=UUID(int=i),
+            job_id=UUID(int=i),
+            route=route,
+            source_key=str(i),
+            job_title="Python Developer",
+            job_market=(),
+            market_reason="fixture",
+            collected_at=NOW - timedelta(hours=1),
+            valid_until=NOW + timedelta(hours=1),
+            retain_until=NOW + timedelta(days=10),
+            **{field: date},
+        )
+        for i, date in enumerate((None, cutoff, recent), 1)
+    )
+    assert listing_date(rows[0]) == (None, None)
+    assert listing_date(rows[2]) == (kind, recent)
+    snapshot = Snapshot(
+        owner="x", as_of=NOW, expires_at=NOW + timedelta(hours=1), observations=rows
+    )
+    query = Query(market="ALL", title_keywords=("python",))
+    assert len(Engine.evaluate(query, snapshot).results) == 3
+    filtered = Engine.evaluate(query.model_copy(update={"published_within_hours": 24}), snapshot)
+    assert [e.reason for e in filtered.evidence] == ["DATE_UNKNOWN", "OUTSIDE_PERIOD", "MATCH"]

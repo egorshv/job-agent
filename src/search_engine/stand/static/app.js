@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const form = $('filtersForm');
 const MAX_LIVE_TERMS = 10;
+const MAX_HIRIFY_TERMS = 3;
 const termHint = $('termHint').textContent;
 const presets = {B:'Backend · Международный', A:'Python · Россия', C:'AI и LLM · Международный',
   D:'Tech Lead · Россия', E:'Дизайн · Россия', F:'Distributed Systems · Международный'};
@@ -14,6 +15,7 @@ const errors = {
   UNSATISFIABLE:'Исключения перекрывают все поисковые фразы. Измените условия.',
   INVALID_TERM:'Добавьте фразу из букв или цифр.',
   INVALID_STRUCTURE:'Проверьте параметры запроса и количество слов.',
+  HIRIFY_TOO_MANY_TERMS:`Если выбран Hirify, укажите не более ${MAX_HIRIFY_TERMS} поисковых фраз.`,
   TOO_MANY_TERMS:`В Live можно указать до ${MAX_LIVE_TERMS} поисковых фраз.`,
   NETWORK_ERROR:'Нет соединения с источником. Проверьте доступ по HTTPS и настройки прокси.',
   TIMEOUT:'Источник не ответил вовремя.', RATE_LIMITED:'Источник временно ограничил запросы.',
@@ -26,12 +28,18 @@ const errors = {
   CONFIG_INVALID:'Проверьте поля файла настроек и права на его чтение.',
   RESTART_REQUIRED:'Настройки изменились. Выполните docker compose restart app и обновите страницу.',
   ACCESS_EXPIRED:'Срок разрешения истёк. Проверьте условия источника.',
+  HIRIFY_BUDGET:'Не удалось проверить общую квоту Hirify. Сверьте request_budget_path в hirify.json с ответом /me.',
+  ORIGIN_ISOLATION_REQUIRED:'Проверьте коды карьерных сайтов в hirify.json по справочнику фильтров Hirify.',
+  HIRIFY_PAGE_LIMIT:'В Hirify есть ещё вакансии. Достигнут лимит страниц из hirify.json.',
   GMAIL_TOKEN_REQUIRED:'Требуется действующий токен Gmail с правом gmail.readonly в файле gmail.token.',
   LABEL_UNAVAILABLE:'Проверьте метку выбранного источника в выделенном ящике Gmail.',
   MAILBOX_MISMATCH:'Токен выдан другому ящику. Выберите выделенный ящик для автопоиска.',
   TEMPLATE_DRIFT:'В письме не распознаны карточки вакансий с прямыми ссылками. Синхронизация остановлена.',
   MAIL_SKIPPED:'Пропущены письма с неподтверждённым отправителем, другой меткой или датой вне окна.',
   NO_NEW_MAIL:'Нет новых подходящих писем в выбранной метке за период поиска.',
+  GEEKJOB_FORMAT:'Не удалось распознать вакансии в каталоге GeekJob. Проверьте разметку страницы.',
+  GEEKJOB_PAGINATION:'В GeekJob повторилась страница или изменилась ссылка на следующую. Загрузка остановлена.',
+  GEEKJOB_PAGE_LIMIT:'В каталоге GeekJob есть ещё вакансии. Достигнут лимит страниц из geekjob.json.',
   REMOCATE_FORMAT:'В каталоге Remocate не распознаны карточки вакансий. Проверьте категорию и формат страницы.',
   REMOCATE_PAGINATION:'Страницы Remocate повторяются или ссылка на следующую страницу изменилась. Загрузка остановлена.',
   REMOCATE_PAGE_LIMIT:'В каталоге есть ещё вакансии. Достигнут лимит страниц из remocate.json.',
@@ -166,17 +174,26 @@ function dateHint() {
   const hints = [];
   if (live && $('period').value) {
     if (ids.includes('P12')) hints.push('Для Himalayas учитываем дату обновления.');
+    if (ids.includes('P16')) hints.push('Для Greenhouse учитываем дату обновления.');
+    if (ids.includes('P17')) hints.push('Если Lever не передал дату, вакансия видна только без ограничения по времени.');
+    if (ids.includes('P02')) hints.push('В карточках Hirify нет даты публикации. Снимите ограничение по времени, чтобы их увидеть.');
     if (ids.includes('P03')) hints.push('Для HeadHunter учитываем дату письма.');
+    if (ids.includes('P04')) hints.push('Для вакансий GeekJob без точного времени публикации выберите «Без ограничения».');
     if (ids.includes('P13')) hints.push(settings.live.P13.channel==='EMAIL'
       ? 'Для Remocate учитываем дату письма.'
       : 'В каталоге Remocate нет дат вакансий. Снимите ограничение по времени, чтобы их увидеть.');
     if (ids.includes('P14')) hints.push('У Remote-job.ru нет дат вакансий. Снимите ограничение по времени, чтобы их увидеть.');
+  }
+  if (live && ids.includes('P04') && form.elements.market.value !== 'ALL') {
+    hints.push('Выберите рынок «Все», чтобы вакансии GeekJob без подтверждённой страны найма попали в основной список.');
   }
   $('dateHint').textContent = hints.join(' ');
   $('dateHint').hidden = !hints.length;
 }
 function updateSources() {
   const ids = selected();
+  const limit = ids.includes('P02') ? MAX_HIRIFY_TERMS : MAX_LIVE_TERMS;
+  $('termHint').textContent = live ? `До ${limit} фраз. ${termHint}` : termHint;
   for (const radio of form.elements.market) {
     radio.disabled = live && radio.value !== 'ALL' &&
       ids.some(id=>!settings.live[id].selectable_market && settings.live[id].market!==radio.value);
@@ -214,7 +231,6 @@ function mode(isLive) {
   $('live').setAttribute('aria-pressed',String(live));
   $('scope').textContent = 'Демо-данные';
   $('presets').hidden = live;
-  $('termHint').textContent = live ? `До ${MAX_LIVE_TERMS} фраз. ${termHint}` : termHint;
   configure('B');
   if (!live) search(false);
 }
@@ -284,7 +300,8 @@ function job(item) {
     const stamp = new Date(item.date).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
     meta.append(el('span',null,dates[item.date_kind]+' '+stamp));
   }
-  if (item.work_format === 'REMOTE') meta.append(el('span',null,'Удалённо'));
+  const format = {REMOTE:'Удалённо',HYBRID:'Гибрид',ONSITE:'В офисе'}[item.work_format];
+  if (format) meta.append(el('span',null,format));
   if (item.relocation_required) meta.append(el('span',null,'Переезд'));
   if (item.job_location) meta.append(el('span',null,item.job_location));
   const tags = el('div','tags');
@@ -304,7 +321,10 @@ function job(item) {
   if (live) {
     if (himalayas) extra.append(pair('Требования к локации',
       locations ? locations.join(', ') || 'Кандидаты из любой страны' : 'Не указаны'));
-    const dateLabel = {P12:'Проверено',P14:'Выгрузка создана',P13:item.date ? null : 'В каталоге на'}[item.sources[0]];
+    const dateLabel = {
+      P02:'Получено',P12:'Проверено',P14:'Выгрузка создана',P04:'В каталоге на',P13:item.date ? null : 'В каталоге на',
+      P16:'В каталоге на',P17:'В каталоге на',P18:'В каталоге на'
+    }[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');
     links.append(link(telegram ? 'Канал · '+channel : 'Источник · '+providerName(item.sources[0]),item.attribution),
@@ -322,11 +342,12 @@ function sourceNotice(id, {stats, status, warnings}) {
   if (['FAILED','BLOCKED','CANCELLED'].includes(status)) {
     notes.push(errors[warning] || 'Поиск не завершён. Попробуйте позже.');
   } else {
-    if (!stats.attempts) notes.push('Результат из кеша. Интервал обновления — '+settings.live[id].minutes+' мин.');
+    if (!stats.attempts && warning!=='RATE_LIMITED') notes.push('Результат из кеша. Интервал обновления — '+settings.live[id].minutes+' мин.');
     else if (stats.unique > stats.verified_now) notes.push('Часть вакансий из кеша.');
     if (warning && (stats.attempts || warning !== 'REFRESH_UNCONFIRMED')) notes.push(errors[warning]);
     if (!warning && warnings.includes('TRUNCATED') && !warnings.includes('PAGE_LIMIT')) notes.push('Получена только часть данных.');
     if (warnings.includes('PAGE_LIMIT')) notes.push('Проверена первая страница по каждой фразе.');
+    if (warnings.includes('BOARD_PAGE_LIMIT')) notes.push('Для части компаний проверены только первые 300 вакансий.');
     if (warnings.includes('STATUS_UNKNOWN')) notes.push('Вакансии с неизвестным статусом исключены.');
     if (warnings.includes('STATUS_LIMIT')) notes.push('Достигнут лимит в 12 проверок статуса.');
     if (warnings.includes('INVALID_CARD')) notes.push('Часть карточек не прошла проверку формата.');
@@ -334,6 +355,11 @@ function sourceNotice(id, {stats, status, warnings}) {
   }
   const skipped = warnings.filter(w=>w.startsWith('TG_SKIPPED_')).map(w=>Number(w.slice(11))).sort((a,b)=>a-b);
   if (skipped.length) notes.push('Пропущены каналы № '+skipped.join(', ')+' из telegram.json.');
+  const boards = warnings.filter(w=>w.startsWith('BOARD_SKIPPED_')).map(w=>Number(w.slice(14))).sort((a,b)=>a-b);
+  if (boards.length) notes.push('Пропущены компании № '+boards.join(', ')+' из '+settings.live[id].config_file+'.');
+  if (['P16','P17','P18'].includes(id) && warnings.includes('ACCESS_DENIED')) {
+    notes.push('Площадка отказала в доступе. Запросы с этим списком компаний остановлены. Уточните у площадки условия чтения.');
+  }
   return notes.length ? providerName(id)+' · '+notes.join(' ') : '';
 }
 function render(result, path, token) {
@@ -420,6 +446,9 @@ async function search(scroll=true) {
   const sources = selected();
   if (!sources.length) return validation('Выберите хотя бы один источник.');
   if (!words.include.length) return validation('Добавьте слово или фразу для поиска.');
+  if (live && sources.includes('P02') && words.include.length > MAX_HIRIFY_TERMS) {
+    return validation(errors.HIRIFY_TOO_MANY_TERMS);
+  }
   if (live && words.include.length > MAX_LIVE_TERMS) return validation(errors.TOO_MANY_TERMS);
   if (words.include.length > 12 || words.exclude.length > 12) return validation('Не больше 12 фраз в каждом поле.');
   validation();
@@ -462,7 +491,7 @@ $('preset').onchange = e => configure(e.target.value);
 form.addEventListener('change', e => {
   if (['market','source','period'].includes(e.target.name)) changed();
   if (e.target.name==='source') updateSources();
-  if (e.target.name==='period') dateHint();
+  if (e.target.name==='period' || e.target.name==='market') dateHint();
 });
 form.onsubmit = e => {e.preventDefault();search();};
 $('preset').add(new Option('Свои параметры',''));

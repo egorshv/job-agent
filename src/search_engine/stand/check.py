@@ -8,7 +8,7 @@ from urllib.request import Request, urlopen
 
 from search_engine.domain.title import normalize_title
 from search_engine.providers.local_jobs import valid_listing
-from search_engine.stand.sources import LIVE, MAX_LIVE_TERMS
+from search_engine.stand.sources import LIVE, MAX_HIRIFY_TERMS, MAX_LIVE_TERMS
 
 BY_NAME = {spec.key: pid for pid, spec in LIVE.items()}
 
@@ -102,16 +102,21 @@ if __name__ == "__main__":
         help="Check one configured source (default with --live: himalayas)",
     )
     parser.add_argument(
-        "--term", action="append", help=f"Live title phrase (repeat up to {MAX_LIVE_TERMS} times)"
+        "--term",
+        action="append",
+        help=f"Live title phrase (up to {MAX_LIVE_TERMS}, or {MAX_HIRIFY_TERMS} for Hirify)",
     )
+    selectable = ", ".join(spec.key for spec in LIVE.values() if spec.selectable_market)
     parser.add_argument(
-        "--market", choices=("RU", "INTERNATIONAL"), help="Market for Telegram or Remocate"
+        "--market", choices=("ALL", "RU", "INTERNATIONAL"),
+        help=f"Market for Live sources ({selectable})"
     )
     args = parser.parse_args()
     if args.market and not (args.live and LIVE[BY_NAME[args.live]].selectable_market):
-        parser.error("--market requires --live telegram or --live remocate")
-    if args.term and (not args.live or len(args.term) > MAX_LIVE_TERMS):
-        parser.error(f"--term requires --live and accepts up to {MAX_LIVE_TERMS} phrases")
+        parser.error(f"--market requires --live with one of {selectable}")
+    limit = MAX_HIRIFY_TERMS if args.live == "hirify" else MAX_LIVE_TERMS
+    if args.term and (not args.live or len(args.term) > limit):
+        parser.error(f"--term requires --live and accepts up to {limit} phrases")
     try:
         result = check(bool(args.live), BY_NAME.get(args.live, "P12"), args.term, args.market)
     except HTTPError as error:

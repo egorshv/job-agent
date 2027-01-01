@@ -1,13 +1,14 @@
 """Shared publication path for bounded searches, XML and mail subscriptions."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from time import monotonic, sleep
 
 import sqlalchemy as sa
 
 from search_engine.ports import IngestFacts
+from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.storage import tables as t
 from search_engine.storage.ingest import Conflict, Page
 from search_engine.transport.http import Fault, Http
@@ -18,11 +19,36 @@ class ScheduledRead:
     """Run a single provider-specific read under one lease and account budget."""
 
     def __init__(
-        self, db, permits, clock, *, read, interval, feed=False, transport=None, interactive=True
+        self,
+        db,
+        permits,
+        clock,
+        *,
+        read,
+        interval,
+        feed=False,
+        transport=None,
+        interactive=True,
     ):
         self.db, self.permits, self.clock = db, permits, clock
         self.read, self.interval, self.feed = read, interval, feed
         self.transport, self.interactive = transport, interactive
+
+    def _next_allowed_at(self, exc):
+        if self.permits.route.provider_id not in CAREER_BOARDS or not isinstance(exc, Fault):
+            return None
+        # A denial blocks this board profile for the lifetime of its temporary
+        # database, including app restarts. Leave room for timezone conversion.
+        blocked = datetime(9999, 1, 1, tzinfo=UTC)
+        if exc.code == "ACCESS_DENIED":
+            return blocked
+        if exc.retry_after is not None:
+            now = self.clock()
+            # Retry-After is untrusted and can exceed datetime's range.
+            if exc.retry_after >= (blocked - now).total_seconds():
+                return blocked
+            return now + timedelta(seconds=exc.retry_after)
+        return None
 
     def refresh(self, owner, plans, at, policy):
         r = self.permits.route
@@ -113,7 +139,7 @@ class ScheduledRead:
                 if isinstance(exc, PermissionError)
                 else "SCHEMA_ERROR"
             )
-            scheduler.fail(ticket, code)
+            scheduler.fail(ticket, code, next_allowed_at=self._next_allowed_at(exc))
             return (
                 IngestFacts(
                     ingest_id=ticket.ingest_id,

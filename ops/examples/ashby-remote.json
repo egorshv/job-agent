@@ -1,0 +1,12 @@
+{
+  "boards": {
+    "everai": "EverAI",
+    "salmon-group": "Salmon Group",
+    "sensor-tower": "Sensor Tower",
+    "gr8-tech": "GR8 Tech",
+    "pragmatike": "Pragmatike",
+    "railway": "Railway",
+    "inferact": "Inferact",
+    "flipper": "Flipper"
+  }
+}
