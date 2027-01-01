@@ -198,3 +198,51 @@ def test_bulk_evidence_keeps_every_rejection(client_service, engine):
         r.observation_id for r in rows
     }
     assert [r.matched_keywords for r in saved if r.reason == "MATCH"] == [["python"]]
+
+
+def test_worker_expires_history_for_every_account(client_service, engine, monkeypatch):
+    from search_engine import __main__ as entry
+
+    client, service, other = client_service
+    client.post("/v1/search-runs", json=Q).raise_for_status()
+    client.post("/v1/search-runs", json=Q, headers=token_headers(other)).raise_for_status()
+    client.post("/v1/saved-searches", json={"name": "keep", "request": Q}).raise_for_status()
+    service.clock = lambda: AT + timedelta(days=91)
+    signals = {}
+    monkeypatch.setattr(entry.signal, "signal", lambda sig, handler: signals.update({sig: handler}))
+
+    def finish_cycle():
+        signals[entry.signal.SIGTERM]()
+        return True
+
+    monkeypatch.setattr(service, "work_once", finish_cycle)
+    entry.worker_loop(service, "u")
+    with engine.connect() as conn:
+        assert not conn.scalar(sa.select(t.search_run.c.search_run_id))
+        assert conn.scalar(sa.select(t.saved_search.c.name)) == "keep"
+        assert set(conn.scalars(sa.select(t.app_user.c.owner))) == {"u", "v"}
+
+
+def test_mcp_rejects_invalid_context_and_never_executes_notifications(client_service):
+    client, _, _ = client_service
+    rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
+    path = "/mcp"
+    for headers, expected in (
+        ({"Origin": "https://example.org"}, 403),
+        ({"MCP-Protocol-Version": "unknown"}, 400),
+        ({"Content-Type": "text/plain"}, 415),
+    ):
+        assert client.post(path, headers=headers, json=rpc).status_code == expected
+    for call, code in (
+        (rpc, -32602),
+        (rpc | {"method": "unknown"}, -32601),
+        (rpc | {"id": True}, -32600),
+    ):
+        assert client.post(path, json=call).json()["error"]["code"] == code
+    params = {"name": "update_settings", "arguments": {"page_size": 7, "owner": "v"}}
+    denied = client.post(path, json=rpc | {"params": params})
+    assert denied.json()["result"]["isError"] is True
+    params["arguments"].pop("owner")
+    rpc.pop("id")
+    assert client.post(path, json=rpc | {"params": params}).status_code == 202
+    assert client.get("/v1/settings").json()["page_size"] == 20

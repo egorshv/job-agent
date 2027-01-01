@@ -1,6 +1,7 @@
 """Local password provisioning and short-lived, account-bound access tokens."""
 
 import re
+from base64 import urlsafe_b64encode
 from datetime import datetime
 from hashlib import scrypt
 from hmac import compare_digest
@@ -102,7 +103,7 @@ class Credentials:
         ):
             return None
         try:
-            claims = jwt.decode(
+            decoded = jwt.decode_complete(
                 value,
                 self._secret,
                 algorithms=["HS256"],
@@ -116,6 +117,11 @@ class Credentials:
                     "verify_iat": False,
                 },
             )
+            # Reject alternate Base64 spellings of the same signature.
+            signature = urlsafe_b64encode(decoded["signature"]).rstrip(b"=").decode("ascii")
+            if value.rsplit(".", 1)[1] != signature:
+                return None
+            claims = decoded["payload"]
             issued, expires = claims["iat"], claims["exp"]
             if (
                 type(issued) is not int
