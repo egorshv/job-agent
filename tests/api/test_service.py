@@ -208,17 +208,17 @@ def test_worker_expires_history_for_every_account(client_service, engine, monkey
     client.post("/v1/search-runs", json=Q, headers=token_headers(other)).raise_for_status()
     client.post("/v1/saved-searches", json={"name": "keep", "request": Q}).raise_for_status()
     service.clock = lambda: AT + timedelta(days=91)
-    signals = {}
-    monkeypatch.setattr(entry.signal, "signal", lambda sig, handler: signals.update({sig: handler}))
-
-    def finish_cycle():
-        signals[entry.signal.SIGTERM]()
-        return True
-
-    monkeypatch.setattr(service, "work_once", finish_cycle)
+    # Drain the real queue, including expired tasks and one current search.
+    fresh = service.submit("u", Q, mode="local")
+    stop = entry.Event()
+    monkeypatch.setattr(entry, "Event", lambda: stop)
+    monkeypatch.setattr(entry.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(stop, "wait", lambda _: stop.set())
     entry.worker_loop(service, "u")
+    assert service.get("u", fresh.search_run_id).status == "COMPLETED"
     with engine.connect() as conn:
-        assert not conn.scalar(sa.select(t.search_run.c.search_run_id))
+        assert list(conn.scalars(sa.select(t.search_run.c.search_run_id))) == [fresh.search_run_id]
+        assert not conn.scalar(sa.select(t.task.c.task_id).where(t.task.c.done_at.is_(None)))
         assert conn.scalar(sa.select(t.saved_search.c.name)) == "keep"
         assert set(conn.scalars(sa.select(t.app_user.c.owner))) == {"u", "v"}
 

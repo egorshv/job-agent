@@ -198,12 +198,16 @@ class Service:
             if not lease:
                 return False
             owner, run_id = lease.owner, UUID(lease.payload["id"])
-            row = _row(conn, owner, run_id)
-            conn.execute(
+            row = conn.execute(
                 t.search_run.update()
                 .where(_where(owner, run_id))
                 .values(status="PLANNING", started_at=at)
-            )
+                .returning(t.search_run)
+            ).one_or_none()
+            if row is None:
+                # History may have expired while the worker was offline.
+                finish(conn, lease, at)
+                return True
         try:
             self._execute(row, lease, at)
         except LeaseLost:
