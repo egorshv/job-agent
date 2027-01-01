@@ -13,6 +13,7 @@ dependencies = [
   "jsonschema[format]>=4.23,<5",
   "psycopg[binary]>=3.2,<4",
   "pydantic>=2.10,<3",
+  "pyjwt==2.13.0",
   "sqlalchemy>=2.0,<2.1",
   "uvicorn>=0.34,<1",
 ]
