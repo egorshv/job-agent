@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from search_engine.domain.title import match_title
 from search_engine.policy import Policy
 from search_engine.ports import Query, Route
 from search_engine.providers import Registry
@@ -174,6 +175,59 @@ def test_untrusted_or_private_links_are_neither_published_nor_followed(url):
         parse(CARD.replace(JOB, url))
 
 
+@pytest.mark.parametrize("total, pages, warnings", [(3, 3, ()), (6, 5, ("GEEKJOB_PAGE_LIMIT",))])
+def test_numbered_pagination_reads_only_consecutive_catalog_pages(total, pages, warnings):
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        current = len(calls)
+        links = "".join(
+            f'<li><a href="/vacancies/{n}">{n}</a></li>'
+            for n in reversed(range(1, total + 1))
+            if n != current
+        )
+        card = CARD.replace(JOB, f"/vacancy/job-{current}")
+        return httpx.Response(200, html=card + f'<ul class="pagination">{links}{links}</ul>')
+
+    with client(respond) as http:
+        batch = read(http, 5)
+    assert calls == [SITE + "/vacancies"] + [
+        SITE + f"/vacancies?page={n}" for n in range(2, pages + 1)
+    ]
+    assert batch.pages == batch.received == len(batch.observations) == pages
+    assert batch.truncated == bool(warnings) and batch.warnings == warnings
+
+
+def test_vacancy_name_wins_over_other_links_to_the_same_job():
+    html = f"""
+        <li>
+            <a href="{JOB}">Java</a>
+            <p class="vacancy-name"><a class="title" href="{JOB}">Python Developer</a></p>
+            <a href="{JOB}">Java</a>
+        </li>
+        <li>
+            <a href="/vacancy/other">Python</a>
+            <p class="vacancy-name"><a class="title" href="/vacancy/other">Java Lead</a></p>
+        </li>"""
+    batch = parse(html)
+    assert batch.received == 2 and batch.duplicates == 0
+    titles = {row.source_key: row.job_title for row in batch.observations}
+    assert titles == {SITE + JOB: "Python Developer", SITE + "/vacancy/other": "Java Lead"}
+    query = Query(market="ALL", title_keywords=("python",))
+    matches = [url for url, title in titles.items() if match_title(query, title).included]
+    assert matches == [SITE + JOB]
+
+
+def test_conflicting_explicit_titles_cannot_be_resolved_by_link_order():
+    html = f"""<li><p class="vacancy-name">
+        <a class="title" href="{JOB}">Python Developer</a>
+        <a class="title" href="{JOB}">Java Lead</a>
+    </p></li>"""
+    with pytest.raises(Fault, match="GEEKJOB_FORMAT"):
+        parse(html)
+
+
 def test_pages_overlap_stop_at_limit_and_do_not_leak_arguments():
     calls = []
 
@@ -201,6 +255,12 @@ def test_pages_overlap_stop_at_limit_and_do_not_leak_arguments():
         ("<h1>Login</h1>", "GEEKJOB_FORMAT"),
         (CARD.replace("Python Developer", " "), "GEEKJOB_FORMAT"),
         (CARD + '<a href="?page=3" rel="next">3</a>', "GEEKJOB_PAGINATION"),
+        (CARD + '<a href="/vacancies/3" rel="next">3</a>', "GEEKJOB_PAGINATION"),
+        (
+            CARD + '<ul class="pagination"><li>'
+            '<a href="https://example.org/vacancies/2" rel="next">2</a></li></ul>',
+            "GEEKJOB_PAGINATION",
+        ),
         (CARD + '<a href="https://example.org/vacancies?page=2">Далее</a>', "GEEKJOB_PAGINATION"),
     ],
 )
