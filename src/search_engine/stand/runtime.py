@@ -96,11 +96,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         or (provider in CAREER_BOARDS and isinstance(access, CareerAccess))
     ):
         raise Fault("CONFIG_INVALID")
+    local_board = provider == "ROK" or provider in CAREER_BOARDS
     if provider == "P13":
         channel = access.channel
     elif provider in ("P04", "TG"):
         channel = "HTML"
-    elif provider == "ROK" or provider in CAREER_BOARDS:
+    elif local_board:
         channel = "REST"
     else:
         channel = ROUTES[provider].channel
@@ -226,7 +227,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             transport=transport,
             feed=provider != "P02",
         )
-    service_type = _BoardSession if provider in CAREER_BOARDS else Service
+    service_type = _BoardSession if local_board else Service
     return service_type(
         db,
         credentials=Credentials({}),
@@ -248,11 +249,11 @@ def worker(service, owner, stop):
 
 
 def board_schemas(admin):
-    # Restrict discovery to stand-managed board schemas containing observations.
+    # Only career boards and Remote OK have a cleanup worker for retired profiles.
     query = sa.text(
         "SELECT schemaname FROM pg_catalog.pg_tables "
         "WHERE tablename = 'observation' "
-        "AND schemaname ~ '^live_p1[678]_local_[0-9a-f]{20}$'"
+        "AND schemaname ~ '^live_(p1[678]|rok)_local_[0-9a-f]{20}$'"
     )
     with admin.connect() as conn:
         return set(conn.scalars(query))

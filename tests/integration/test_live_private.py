@@ -5,6 +5,7 @@ import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from search_engine.stand import check, create_app, runtime, sources
 from search_engine.stand.runtime import live_service
+from search_engine.storage import migrate
 from search_engine.storage import tables as t
 from search_engine.storage.lifecycle import purge
 
@@ -294,6 +296,90 @@ def test_remoteok_withdrawn_before_worker_blocks_read(engine, access):
         assert client.get("/api/" + accepted.json()["path"]).json()["code"] == "CONFIG_REQUIRED"
         with engine.connect() as conn:
             assert not conn.scalar(sa.select(t.quota_debit.c.units))
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_queued_remoteok_search_cannot_use_next_session(clock, engine, access):
+    at = datetime(2026, 12, 29, tzinfo=UTC)
+    clock.now.return_value = at
+    configure(access, "ROK", approved_until=(at + timedelta(days=2)).isoformat())
+    calls = []
+
+    def respond(request):
+        calls.append(request.url)
+        return httpx.Response(200, json=[])
+
+    transport = httpx.MockTransport(respond)
+    first = live_service(engine, provider="ROK", transport=transport)
+    with ui({"live_rok": first}) as client:
+        queued = client.post("/api/live/runs", json=body("ROK"))
+        assert queued.status_code == 202 and not calls
+        path = "/api/" + queued.json()["path"]
+
+    clock.now.return_value = at + timedelta(hours=25)
+    restarted = live_service(engine, provider="ROK", transport=transport)
+    with ui({"live_rok": restarted}) as client:
+        assert client.get("/api/settings").json()["live"]["ROK"]["issue"] is None
+        assert restarted.work_once()
+        assert not calls
+        old = client.get(path).json()
+        assert old["status"] == "FAILED" and old["warnings"] == ["POLICY_CHANGED"]
+        assert "stats" not in old and "items" not in old
+
+
+@pytest.fixture
+def remoteok_profile(blank_engine):
+    """Exercise real schema discovery in the verified loopback test database."""
+    schema = "live_rok_local_" + uuid4().hex[:20]
+    with blank_engine.begin() as conn:
+        conn.execute(sa.schema.CreateSchema(schema))
+    db = sa.create_engine(
+        blank_engine.url, connect_args={"options": f"-csearch_path={schema}"}, hide_parameters=True
+    )
+    try:
+        migrate(db)
+        yield db, schema
+    finally:
+        db.dispose()
+        with blank_engine.begin() as conn:
+            conn.execute(sa.schema.DropSchema(schema, cascade=True))
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_inactive_remoteok_purge_expires_cards_but_keeps_schedule(
+    clock, blank_engine, remoteok_profile, access, monkeypatch
+):
+    engine, schema = remoteok_profile
+    at = datetime(2026, 12, 29, tzinfo=UTC)
+    clock.now.return_value = at
+    config = configure(access, "ROK", approved_until=at.replace(hour=22).isoformat())
+    listing = {
+        "id": "12345",
+        "position": "Python Engineer",
+        "location": "Russia",
+        "date": at.isoformat(),
+        "url": "https://remoteok.com/remote-jobs/remote-python-engineer-example-12345",
+    }
+    with pilot(engine, "ROK", lambda _: httpx.Response(200, json=[listing]), monkeypatch) as search:
+        assert len(search()["items"]) == 1
+    with engine.connect() as conn:
+        schedule = conn.execute(sa.select(t.schedule)).one()
+
+    # Run the catalog query but never clean another test's schema.
+    discover = runtime.board_schemas
+    monkeypatch.setattr(runtime, "board_schemas", lambda admin: discover(admin) & {schema})
+    clock.now.return_value = at.replace(hour=8)
+    runtime.purge_inactive_boards(blank_engine, {schema})
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(t.observation.c.observation_id)) is not None
+
+    config.unlink()
+    runtime.purge_inactive_boards(blank_engine, set())
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(t.observation.c.observation_id)) is None
+        assert conn.scalar(sa.select(t.search_result.c.search_run_id)) is None
+        assert conn.execute(sa.select(t.search_run.c.report)).scalar_one() is None
+        assert conn.execute(sa.select(t.schedule)).one() == schedule
 
 
 @pytest.mark.parametrize("pid", ["P16", "P17", "P18"])
