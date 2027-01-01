@@ -163,15 +163,31 @@ def _is_next(link):
     )
 
 
+def _title_links(soup):
+    # A card can link to the same vacancy before its actual title.
+    titles = {}
+    for link in soup.select("p.vacancy-name a.title"):
+        url = _job_url(link.get("href", ""))
+        if not url:
+            raise ValueError("Invalid vacancy title link")
+        if url in titles and _title(titles[url]) != _title(link):
+            raise ValueError("Conflicting vacancy titles")
+        titles.setdefault(url, link)
+    return titles
+
+
 def _page(content, route, at, until, number):
     soup = BeautifulSoup(content.decode("utf-8"), "html.parser")
+    titles = _title_links(soup)
     rows, keys = {}, set()
     more = False
     suffix = f"?page={number + 1}"
     allowed = {suffix, "/vacancies" + suffix, _CATALOG + suffix}
+    path = f"/vacancies/{number + 1}"
+    numbered = {path, ORIGIN + path}
     for link in soup.find_all(["a", "link"], href=True):
         href = link["href"]
-        if href in allowed:
+        if href in allowed or (href in numbered and link.css.match("ul.pagination a")):
             more = True
         elif _is_next(link):
             raise Fault("GEEKJOB_PAGINATION")
@@ -180,7 +196,7 @@ def _page(content, route, at, until, number):
         keys.add(url)
         if len(keys) > 250:
             raise ValueError("Too many vacancies")
-        if row := _observation(link, url, route, at, until):
+        if row := _observation(titles.get(url, link), url, route, at, until):
             rows[url] = row
     if not rows or rows.keys() != keys:
         raise ValueError("Missing vacancy or title")
