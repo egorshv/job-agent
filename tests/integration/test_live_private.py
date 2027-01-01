@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from search_engine.stand import check, create_app, sources
 from search_engine.stand.runtime import live_service
 from search_engine.storage import tables as t
+from search_engine.storage.lifecycle import purge
 
 pytestmark = pytest.mark.postgres
 
@@ -207,6 +208,49 @@ def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch):
         assert failed["items"] == [item] and failed["stats"]["verified_now"] == 0
         with engine.connect() as conn:
             assert "private-value" not in str(conn.scalars(sa.select(t.observation.c.body)).all())
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_remoteok_only_feed_reads_extend_retention(clock, engine, access, monkeypatch):
+    at = datetime(2026, 12, 29, tzinfo=UTC)
+    clock.now.return_value = at
+    configure(access, "ROK", approved_until=at.replace(hour=22).isoformat())
+    listing = {
+        "id": "12345",
+        "position": "Python Engineer",
+        "company": "Example",
+        "location": "Russia",
+        "date": at.isoformat(),
+        "url": "https://remoteok.com/remote-jobs/remote-python-engineer-example-12345",
+    }
+    calls = []
+
+    def respond(request):
+        calls.append(clock.now.return_value)
+        return httpx.Response(200, json=[{"legal": "notice"}, listing])
+
+    with pilot(engine, "ROK", respond, monkeypatch) as search:
+        original = check.api("live/runs", body("ROK"))["path"]
+        (first,) = check.api(original)["items"]
+        assert datetime.fromisoformat(first["valid_until"]) == at.replace(hour=8)
+        clock.now.return_value = at.replace(hour=6)
+        (refreshed,) = search()["items"]
+        assert refreshed["job_id"] == first["job_id"]
+        assert datetime.fromisoformat(refreshed["checked_at"]) == at.replace(hour=6)
+        assert check.api(original)["items"] == [first]
+        clock.now.return_value = at.replace(hour=8)
+        with engine.begin() as conn:
+            expires = conn.scalar(sa.select(t.snapshot.c.expires_at).filter_by(as_of=at))
+            assert expires == at.replace(hour=8)
+            purge(conn, "live", clock.now.return_value)
+        cached = search()
+        assert calls == [at, at.replace(hour=6)] and cached["stats"]["attempts"] == 0
+        assert cached.get("items", []) == [refreshed]
+        assert datetime.fromisoformat(refreshed["valid_until"]) == at.replace(hour=14)
+        clock.now.return_value = at.replace(hour=14)
+        with engine.begin() as conn:
+            purge(conn, "live", clock.now.return_value)
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
 
 
 def test_remoteok_withdrawn_before_worker_blocks_read(engine, access):
