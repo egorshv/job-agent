@@ -60,11 +60,15 @@ def test_stand_only_and_fixed_request():
         assert not http.attempts
 
 
-def test_mapping_keeps_id_and_direct_link_only():
+@pytest.mark.parametrize("host", ["remoteok.com", "RemoteOK.com", "REMOTEOK.COM"])
+def test_mapping_keeps_id_and_direct_link_only(host):
+    url = URL.replace("remoteok.com", host)
+    item = JOB | {"url": url}
+
     def respond(request):
         assert request.method == "GET" and str(request.url) == ORIGIN + "/api"
         assert request.headers["user-agent"] and "authorization" not in request.headers
-        return httpx.Response(200, json=[{"legal": "metadata"}, JOB, JOB | {"id": 42}])
+        return httpx.Response(200, json=[{"legal": "metadata"}, item, item | {"id": 42}])
 
     with client(respond) as http:
         batch = read_remoteok(http)
@@ -79,9 +83,9 @@ def test_mapping_keeps_id_and_direct_link_only():
     )
     assert row.job_market == ("INTERNATIONAL",) and row.job_location == "Worldwide"
     assert row.work_format == "REMOTE" and row.job_description is None
-    assert row.application_url == row.source_url == URL and row.attribution_url == ORIGIN
-    assert valid_listing("ROK", URL, ORIGIN)
-    assert not valid_listing("ROK", URL, "https://example.org")
+    assert row.application_url == row.source_url == url and row.attribution_url == ORIGIN
+    assert valid_listing("ROK", url, ORIGIN)
+    assert not valid_listing("ROK", url, "https://example.org")
     assert "external.example.org" not in row.model_dump_json()
 
 
@@ -109,7 +113,14 @@ def test_only_explicit_locations_and_epoch(place, markets):
 
 
 def test_invalid_entries_do_not_poison_good_rows_or_invent_dates():
-    bad_urls = [URL + "?x", URL + "/apply", URL.replace("remoteok.com", "remoteok.com.example")]
+    bad_urls = [
+        URL + "?x",
+        URL + "/apply",
+        URL.replace("remoteok.com", "remoteok.com.example"),
+        URL.replace("remoteok.com", "remoteo\N{KELVIN SIGN}.com"),
+        URL.replace("https", "HTTPS"),
+        URL.replace("python", "Python"),
+    ]
     assert not any(valid_listing("ROK", url, ORIGIN) for url in bad_urls)
     bad = [
         *[JOB | {"url": url} for url in bad_urls],
