@@ -27,7 +27,9 @@ def grant_service_access(conn: Connection, api_role: str, worker_role: str) -> N
     conn.exec_driver_sql(f"GRANT USAGE ON SCHEMA {schema} TO {api}, {worker}")
     tables = ", ".join(quote(name) for name in metadata.tables)
     conn.exec_driver_sql(f"REVOKE ALL ON {tables} FROM PUBLIC, {api}, {worker}")
-    conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {tables} TO {worker}")
+    private = {"user_credential", "user_settings", "saved_search"}
+    work = ", ".join(quote(name) for name in metadata.tables if name not in private)
+    conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {work} TO {worker}")
     conn.exec_driver_sql(
         f"REVOKE INSERT, UPDATE, DELETE ON app_user, provider_route, policy_revision FROM {worker}"
     )
@@ -39,3 +41,11 @@ def grant_service_access(conn: Connection, api_role: str, worker_role: str) -> N
     )
     conn.exec_driver_sql(f"GRANT INSERT ON search_run, task, policy_audit TO {api}")
     conn.exec_driver_sql(f"GRANT INSERT (owner, created_at) ON app_user TO {api}")
+    conn.exec_driver_sql(f"GRANT SELECT ON user_credential TO {api}")
+    conn.exec_driver_sql(
+        f"GRANT SELECT, INSERT, UPDATE (refresh_mode, page_size) ON user_settings TO {api}"
+    )
+    conn.exec_driver_sql(
+        f"GRANT SELECT, INSERT (owner, user_id, name, request, created_at),"
+        f" UPDATE (name, request), DELETE ON saved_search TO {api}"
+    )
