@@ -22,6 +22,8 @@ Himalayas доступен сразу. Для **[Hirify](docs/job-search-engine/
 
 **[GeekJob](docs/job-search-engine/local-stand.md#geekjob)** читает каталог отдельно от канала `@geekjobs`. Для подключения укажите основание и срок доступа в `.search-access/geekjob.json`. Поиск по заголовкам выполняется на компьютере.
 
+**[Remote OK](docs/job-search-engine/local-stand.md#remote-ok)** загружает ленту и фильтрует заголовки локально. Для подключения укажите основание и срок доступа в `.search-access/remoteok.json`.
+
 [Инструкция и проверка Live](docs/job-search-engine/local-stand.md) · [Передача работы следующему агенту](docs/job-search-engine/handoff.md)
 
 [Архитектура v1.0](docs/job-search-engine/README.md) · [Реестр ADR](docs/job-search-engine/adr/README.md) · [План параллельной разработки](docs/job-search-engine/plan.md)

@@ -33,6 +33,7 @@ PROFILES = {
     "hh.json",
     "hirify.json",
     "remote-job.json",
+    "remoteok.json",
     "remocate.json",
     "remocate-mail.json",
     "telegram.json",

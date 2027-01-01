@@ -4,6 +4,8 @@ import base64
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -12,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from search_engine.stand import check, create_app, runtime, sources
 from search_engine.stand.runtime import live_service
+from search_engine.storage import migrate
 from search_engine.storage import tables as t
 from search_engine.storage.lifecycle import purge
 
@@ -24,7 +27,7 @@ def now():
 
 def configure(tmp_path, pid, **changes):
     data = {}
-    if pid in ("P02", "P14", "P03", "P04", "P13"):
+    if pid in ("P02", "P14", "P03", "P04", "P13", "ROK"):
         data.update(
             basis="operator-authorized-test",
             approved_until=(now() + timedelta(hours=5)).isoformat(),
@@ -125,11 +128,13 @@ def pilot(engine, pid, responder, monkeypatch, *, clock=None):
 def test_live_source_list(access):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        expected = {"P12", "P02", "P14", "P03", "P04", "P13", "TG", "P16", "P17", "P18"}
+        expected = {"P12", "P02", "P14", "P03", "P04", "P13", "TG", "P16", "P17", "P18", "ROK"}
         assert set(settings) == expected
 
 
-@pytest.mark.parametrize("pid", ["P02", "P14", "P03", "P04", "P13", "TG", "P16", "P17", "P18"])
+@pytest.mark.parametrize(
+    "pid", ["P02", "P14", "P03", "P04", "P13", "TG", "P16", "P17", "P18", "ROK"]
+)
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
@@ -148,6 +153,7 @@ def test_requires_local_opt_in(access, pid):
             "P16": {"boards": {}},
             "P17": {"boards": {f"board{i}": "Acme" for i in range(9)}},
             "P18": {"boards": {"../acme": "Acme"}},
+            "ROK": {"feed_url": "https://example.org/api"},
         }[pid]
         configure(access, pid, **changes)
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
@@ -155,7 +161,7 @@ def test_requires_local_opt_in(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P02", "P14", "P03", "P04", "P13"])
+@pytest.mark.parametrize("pid", ["P02", "P14", "P03", "P04", "P13", "ROK"])
 def test_private_sources_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
@@ -163,6 +169,217 @@ def test_private_sources_require_current_approval(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
         configure(access, pid, approved_until=now().isoformat())
         assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch):
+    at = datetime(2026, 12, 29, 12, tzinfo=UTC)
+    clock.now.return_value = at
+    until = at + timedelta(hours=5)
+    configure(access, "ROK", approved_until=until.isoformat())
+    calls = []
+
+    def listing(key, location, age):
+        stamp = at - timedelta(hours=age)
+        return {
+            "id": str(key),
+            "position": "Python Engineer",
+            "company": "Example",
+            "location": location,
+            "date": stamp.isoformat(),
+            "epoch": int(stamp.timestamp()),
+            "url": f"https://remoteok.com/remote-jobs/remote-python-engineer-example-{key}",
+            "apply_url": "https://example.org/private-value",
+            "description": "private-value",
+        }
+
+    worldwide = listing(12345, "Worldwide", 2)
+    unknown = listing(12346, "Remote", 3)
+    ru = listing(12347, "Russia", 30)
+
+    def respond(request):
+        assert request.method == "GET" and str(request.url) == "https://remoteok.com/api"
+        assert not {"authorization", "cookie"} & request.headers.keys()
+        calls.append(request.url)
+        if len(calls) > 1:
+            return httpx.Response(200, json={"error": "unexpected format"})
+        return httpx.Response(200, json=[{"legal": "private-value"}, ru, worldwide, unknown, ru])
+
+    with pilot(engine, "ROK", respond, monkeypatch) as search:
+        settings = check.api("settings")
+        assert "ROK" not in settings["sources"]
+        spec = settings["live"]["ROK"]
+        assert spec["name"] == "Remote OK" and spec["config_file"] == "remoteok.json"
+        assert spec["selectable_market"] and spec["market"] == "INTERNATIONAL"
+        assert spec["minutes"] == 240 and not calls
+        first = check.check(True, check.BY_NAME["remoteok"], ["Python"])
+        assert first["ok"] and first["source"] == "remoteok"
+        assert first["received"] == 4 and first["attempts"] == 1
+        assert first["verified_now"] == first["unique"] == first["unknown_market_matches"] == 1
+        cached = search()
+        assert cached["stats"]["attempts"] == cached["stats"]["verified_now"] == 0
+        (item,) = cached["items"]
+        assert item["url"] == ru["url"] and item["markets"] == ["RU"]
+        assert item["company"] == "Example" and item["job_location"] == "Russia"
+        assert item["work_format"] == "REMOTE" and item["status"] == "LISTED"
+        assert item["attribution"] == "https://remoteok.com" and item["date_kind"] == "published"
+        assert datetime.fromisoformat(item["date"]) == at - timedelta(hours=30)
+        assert datetime.fromisoformat(item["valid_until"]) == until
+        (other,) = cached["unknown_market_items"]
+        assert other["url"] == unknown["url"] and not other["markets"]
+        query = body("ROK") | {"market": "ALL", "published_within_hours": 24}
+        day = check.api(check.api("live/runs", query)["path"])
+        assert [i["url"] for i in day["items"]] == [worldwide["url"], unknown["url"]]
+        assert day["stats"]["unique"] == 2 and day["stats"]["reasons"]["OUTSIDE_PERIOD"] == 1
+        assert not day.get("unknown_market_items") and len(calls) == 1
+        clock.now.return_value = at + timedelta(hours=4)
+        failed = search()
+        assert "REMOTEOK_FORMAT" in failed["warnings"] and len(calls) == 2
+        assert failed["items"] == [item] and failed["stats"]["verified_now"] == 0
+        with engine.connect() as conn:
+            assert "private-value" not in str(conn.scalars(sa.select(t.observation.c.body)).all())
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_remoteok_only_feed_reads_extend_retention(clock, engine, access, monkeypatch):
+    at = datetime(2026, 12, 29, tzinfo=UTC)
+    clock.now.return_value = at
+    configure(access, "ROK", approved_until=at.replace(hour=22).isoformat())
+    listing = {
+        "id": "12345",
+        "position": "Python Engineer",
+        "company": "Example",
+        "location": "Russia",
+        "date": at.isoformat(),
+        "url": "https://remoteok.com/remote-jobs/remote-python-engineer-example-12345",
+    }
+    calls = []
+
+    def respond(request):
+        calls.append(clock.now.return_value)
+        return httpx.Response(200, json=[{"legal": "notice"}, listing])
+
+    with pilot(engine, "ROK", respond, monkeypatch) as search:
+        original = check.api("live/runs", body("ROK"))["path"]
+        (first,) = check.api(original)["items"]
+        assert datetime.fromisoformat(first["valid_until"]) == at.replace(hour=8)
+        clock.now.return_value = at.replace(hour=6)
+        (refreshed,) = search()["items"]
+        assert refreshed["job_id"] == first["job_id"]
+        assert datetime.fromisoformat(refreshed["checked_at"]) == at.replace(hour=6)
+        assert check.api(original)["items"] == [first]
+        clock.now.return_value = at.replace(hour=8)
+        with engine.begin() as conn:
+            expires = conn.scalar(sa.select(t.snapshot.c.expires_at).filter_by(as_of=at))
+            assert expires == at.replace(hour=8)
+            purge(conn, "live", clock.now.return_value)
+        cached = search()
+        assert calls == [at, at.replace(hour=6)] and cached["stats"]["attempts"] == 0
+        assert cached.get("items", []) == [refreshed]
+        assert datetime.fromisoformat(refreshed["valid_until"]) == at.replace(hour=14)
+        clock.now.return_value = at.replace(hour=14)
+        with engine.begin() as conn:
+            purge(conn, "live", clock.now.return_value)
+            assert not conn.scalar(sa.select(t.observation.c.observation_id))
+
+
+def test_remoteok_withdrawn_before_worker_blocks_read(engine, access):
+    config = configure(access, "ROK")
+    service = live_service(
+        engine, provider="ROK", transport=httpx.MockTransport(lambda _: pytest.fail("network"))
+    )
+    with ui({"live_rok": service}) as client:
+        accepted = client.post("/api/live/runs", json=body("ROK"))
+        assert accepted.status_code == 202
+        config.unlink()
+        assert service.work_once()
+        assert client.get("/api/" + accepted.json()["path"]).json()["code"] == "CONFIG_REQUIRED"
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.quota_debit.c.units))
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_queued_remoteok_search_cannot_use_next_session(clock, engine, access):
+    at = datetime(2026, 12, 29, tzinfo=UTC)
+    clock.now.return_value = at
+    configure(access, "ROK", approved_until=(at + timedelta(days=2)).isoformat())
+    calls = []
+
+    def respond(request):
+        calls.append(request.url)
+        return httpx.Response(200, json=[])
+
+    transport = httpx.MockTransport(respond)
+    first = live_service(engine, provider="ROK", transport=transport)
+    with ui({"live_rok": first}) as client:
+        queued = client.post("/api/live/runs", json=body("ROK"))
+        assert queued.status_code == 202 and not calls
+        path = "/api/" + queued.json()["path"]
+
+    clock.now.return_value = at + timedelta(hours=25)
+    restarted = live_service(engine, provider="ROK", transport=transport)
+    with ui({"live_rok": restarted}) as client:
+        assert client.get("/api/settings").json()["live"]["ROK"]["issue"] is None
+        assert restarted.work_once()
+        assert not calls
+        old = client.get(path).json()
+        assert old["status"] == "FAILED" and old["warnings"] == ["POLICY_CHANGED"]
+        assert "stats" not in old and "items" not in old
+
+
+@pytest.fixture
+def remoteok_profile(blank_engine):
+    """Exercise real schema discovery in the verified loopback test database."""
+    schema = "live_rok_local_" + uuid4().hex[:20]
+    with blank_engine.begin() as conn:
+        conn.execute(sa.schema.CreateSchema(schema))
+    db = sa.create_engine(
+        blank_engine.url, connect_args={"options": f"-csearch_path={schema}"}, hide_parameters=True
+    )
+    try:
+        migrate(db)
+        yield db, schema
+    finally:
+        db.dispose()
+        with blank_engine.begin() as conn:
+            conn.execute(sa.schema.DropSchema(schema, cascade=True))
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_inactive_remoteok_purge_expires_cards_but_keeps_schedule(
+    clock, blank_engine, remoteok_profile, access, monkeypatch
+):
+    engine, schema = remoteok_profile
+    at = datetime(2026, 12, 29, tzinfo=UTC)
+    clock.now.return_value = at
+    config = configure(access, "ROK", approved_until=at.replace(hour=22).isoformat())
+    listing = {
+        "id": "12345",
+        "position": "Python Engineer",
+        "location": "Russia",
+        "date": at.isoformat(),
+        "url": "https://remoteok.com/remote-jobs/remote-python-engineer-example-12345",
+    }
+    with pilot(engine, "ROK", lambda _: httpx.Response(200, json=[listing]), monkeypatch) as search:
+        assert len(search()["items"]) == 1
+    with engine.connect() as conn:
+        schedule = conn.execute(sa.select(t.schedule)).one()
+
+    # Run the catalog query but never clean another test's schema.
+    discover = runtime.board_schemas
+    monkeypatch.setattr(runtime, "board_schemas", lambda admin: discover(admin) & {schema})
+    clock.now.return_value = at.replace(hour=8)
+    runtime.purge_inactive_boards(blank_engine, {schema})
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(t.observation.c.observation_id)) is not None
+
+    config.unlink()
+    runtime.purge_inactive_boards(blank_engine, set())
+    with engine.connect() as conn:
+        assert conn.scalar(sa.select(t.observation.c.observation_id)) is None
+        assert conn.scalar(sa.select(t.search_result.c.search_run_id)) is None
+        assert conn.execute(sa.select(t.search_run.c.report)).scalar_one() is None
+        assert conn.execute(sa.select(t.schedule)).one() == schedule
 
 
 @pytest.mark.parametrize("pid", ["P16", "P17", "P18"])

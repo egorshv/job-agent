@@ -36,7 +36,7 @@ from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P04", "P13", "P14", "TG", "P16", "P17", "P18"]
+type Source = Literal["P12", "P02", "P03", "P04", "P13", "P14", "TG", "ROK", "P16", "P17", "P18"]
 
 
 class Search(BaseModel):
@@ -135,10 +135,13 @@ def view(service, mode, run, source=None):
                 item["location_requirements"] = row.location_requirements
             elif source == "P02":
                 item["work_format"] = row.work_format
-            elif source == "P13" or source in CAREER_BOARDS:
+            elif source in ("P13", "ROK") or source in CAREER_BOARDS:
                 item.update(work_format=row.work_format, job_location=row.job_location)
                 if source == "P13":
                     item["relocation_required"] = row.relocation_required
+                elif source == "ROK":
+                    # A re-read can return the same timestamp in the database time zone.
+                    item["checked_at"] = row.collected_at.astimezone(UTC)
         return item
 
     items = [

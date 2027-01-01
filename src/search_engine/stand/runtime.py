@@ -27,6 +27,8 @@ from search_engine.providers.hirify import Hirify
 from search_engine.providers.local_jobs import read_feed, read_mail
 from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
 from search_engine.providers.remocate import read_catalog
+from search_engine.providers.remoteok import FIELDS as REMOTEOK_FIELDS
+from search_engine.providers.remoteok import read_remoteok
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, read_telegram
 from search_engine.stand.sources import (
     LIVE,
@@ -37,6 +39,7 @@ from search_engine.stand.sources import (
     MailAccess,
     RemocateCatalog,
     RemocateMail,
+    RemoteOKAccess,
     TelegramAccess,
     configured,
     service_key,
@@ -83,6 +86,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         access = configured(provider)
     if not (
         (provider == "P12" and access is None)
+        or (provider == "ROK" and isinstance(access, RemoteOKAccess))
         or (provider == "P02" and isinstance(access, HirifyAccess))
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
@@ -92,11 +96,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         or (provider in CAREER_BOARDS and isinstance(access, CareerAccess))
     ):
         raise Fault("CONFIG_INVALID")
+    local_board = provider == "ROK" or provider in CAREER_BOARDS
     if provider == "P13":
         channel = access.channel
     elif provider in ("P04", "TG"):
         channel = "HTML"
-    elif provider in CAREER_BOARDS:
+    elif local_board:
         channel = "REST"
     else:
         channel = ROUTES[provider].channel
@@ -117,6 +122,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         end = min(end, access.approved_until)
     if provider == "P12":
         fields = HIMALAYAS_FIELDS
+    elif provider == "ROK":
+        fields = REMOTEOK_FIELDS
     elif provider == "P02":
         fields = HIRIFY_FIELDS
     elif provider == "P04":
@@ -161,6 +168,9 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         elif provider == "P14":
             limits = LocalLimits(route, grants, 1, 6)
             interval = timedelta(hours=access.interval_hours)
+        elif provider == "ROK":
+            limits = LocalLimits(route, grants, 1, 6)
+            interval = timedelta(hours=4)
         elif provider == "TG":
             limits = LocalLimits(route, grants, TELEGRAM_PER_MINUTE, 600)
             interval = timedelta(minutes=access.interval_minutes)
@@ -184,6 +194,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             cursor = cursor_or_phrases
             if provider == "P14":
                 return read_feed(http, cursor, access)
+            if provider == "ROK":
+                return read_remoteok(http, check_access=check_access)
             if provider in CAREER_BOARDS:
                 return read_boards(http, access, check_access=check_access)
             if provider == "P04":
@@ -215,7 +227,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             transport=transport,
             feed=provider != "P02",
         )
-    service_type = _BoardSession if provider in CAREER_BOARDS else Service
+    service_type = _BoardSession if local_board else Service
     return service_type(
         db,
         credentials=Credentials({}),
@@ -237,11 +249,11 @@ def worker(service, owner, stop):
 
 
 def board_schemas(admin):
-    # Restrict discovery to stand-managed board schemas containing observations.
+    # Only career boards and Remote OK have a cleanup worker for retired profiles.
     query = sa.text(
         "SELECT schemaname FROM pg_catalog.pg_tables "
         "WHERE tablename = 'observation' "
-        "AND schemaname ~ '^live_p1[678]_local_[0-9a-f]{20}$'"
+        "AND schemaname ~ '^live_(p1[678]|rok)_local_[0-9a-f]{20}$'"
     )
     with admin.connect() as conn:
         return set(conn.scalars(query))
