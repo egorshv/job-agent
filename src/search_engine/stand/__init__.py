@@ -20,15 +20,23 @@ from search_engine.bootstrap import Problem
 from search_engine.domain.freshness import WEEKLY_DIGEST, observation_status
 from search_engine.domain.title import match_title, normalize_terms
 from search_engine.ports import InvalidQuery, MarketFilter, PublicationHours, SnapshotGone
+from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.local_jobs import valid_listing
 from search_engine.search.matching import listing_date
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
-from search_engine.stand.sources import LIVE, MAX_LIVE_TERMS, describe, readiness, service_key
+from search_engine.stand.sources import (
+    LIVE,
+    MAX_HIRIFY_TERMS,
+    MAX_LIVE_TERMS,
+    describe,
+    readiness,
+    service_key,
+)
 from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P13", "P14", "TG"]
+type Source = Literal["P12", "P02", "P03", "P04", "P13", "P14", "TG", "P16", "P17", "P18"]
 
 
 class Search(BaseModel):
@@ -125,12 +133,12 @@ def view(service, mode, run, source=None):
             )
             if source == "P12":
                 item["location_requirements"] = row.location_requirements
-            elif source == "P13":
-                item.update(
-                    work_format=row.work_format,
-                    relocation_required=row.relocation_required,
-                    job_location=row.job_location,
-                )
+            elif source == "P02":
+                item["work_format"] = row.work_format
+            elif source == "P13" or source in CAREER_BOARDS:
+                item.update(work_format=row.work_format, job_location=row.job_location)
+                if source == "P13":
+                    item["relocation_required"] = row.relocation_required
         return item
 
     items = [
@@ -357,6 +365,8 @@ def create_app(runtime=start):
                 )
             ):
                 raise Problem(422, "PUBLIC_SCOPE")
+            if "P02" in selected and len(body.title_keywords) > MAX_HIRIFY_TERMS:
+                raise Problem(422, "HIRIFY_TOO_MANY_TERMS")
             if len(body.title_keywords) > MAX_LIVE_TERMS:
                 raise Problem(422, "TOO_MANY_TERMS")
             # All access checks precede the first enqueue, including mixed public/private runs.

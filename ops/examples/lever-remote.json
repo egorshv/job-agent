@@ -1,0 +1,12 @@
+{
+  "boards": {
+    "xsolla": "Xsolla",
+    "provectus": "Provectus",
+    "planner5d": "Planner 5D",
+    "rws": "RWS TrainAI",
+    "collabora": "Collabora",
+    "metabase": "Metabase",
+    "vrchat": "VRChat",
+    "nibiru": "Nibiru"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "boards": {
+    "zoox": "Zoox",
+    "palantir": "Palantir Technologies",
+    "binance": "Binance",
+    "jumpcloud": "JumpCloud",
+    "magnetforensics": "Magnet Forensics",
+    "finix": "Finix",
+    "matchgroup": "Match Group",
+    "osaro": "OSARO"
+  }
+}

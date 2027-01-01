@@ -9,6 +9,18 @@ from search_engine.ports import Evaluation, Query, Route, Snapshot, SnapshotGone
 from search_engine.ports.memory import DenyAll, EmptyRegistry, MemoryStore, NoNetwork
 
 
+@pytest.mark.parametrize("pid", ["P16", "P17", "P18"])
+def test_career_sources_are_local_only(pid):
+    from search_engine.stand import Search
+
+    request = Search(market="ALL", title_keywords=["Engineer"], sources=[pid], private_read=True)
+    route = Route(provider_id=pid, channel="REST", policy_revision="local")
+    assert request.sources == [route.provider_id]
+    page = json.loads((ROOT / "result-page.example.json").read_text())
+    page["items"][0]["sources"][0]["provider_id"] = pid
+    assert not PAGE.is_valid(page)
+
+
 def test_openapi_resolves_all_references():
     document = spec()
     from search_engine.api import create_app

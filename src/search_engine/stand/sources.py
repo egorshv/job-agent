@@ -19,19 +19,21 @@ from pydantic import (
 )
 
 from search_engine.bootstrap import now
-from search_engine.ports import Market
+from search_engine.ports import MarketFilter
+from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.telegram import TELEGRAM_PER_MINUTE, channel_name
 from search_engine.transport.http import Fault
 
 ACCESS = Path("/run/search-access")
 MAX_LIVE_TERMS = 10
+MAX_HIRIFY_TERMS = 3
 
 
 @dataclass(frozen=True)
 class Pilot:
     key: str
     name: str
-    market: Market
+    market: MarketFilter
     terms: tuple[str, ...]
     info: str
     selectable_market: bool = False
@@ -46,6 +48,14 @@ LIVE = {
         f"В Himalayas отправятся до {MAX_LIVE_TERMS} поисковых фраз. "
         "Проверим до 12 карточек с первых страниц.",
     ),
+    "P02": Pilot(
+        "hirify",
+        "Hirify",
+        "ALL",
+        ("Engineer",),
+        f"Hirify получит до {MAX_HIRIFY_TERMS} фраз для поиска по названиям вакансий на карьерных сайтах.",
+        selectable_market=True,
+    ),
     "P14": Pilot(
         "remote-job",
         "Remote-job.ru",
@@ -59,6 +69,14 @@ LIVE = {
         "RU",
         ("Python", "разработчик", "программист"),
         "Для HeadHunter проверим письма с меткой jobs/hh без изменения подписки.",
+    ),
+    "P04": Pilot(
+        "geekjob",
+        "GeekJob",
+        "ALL",
+        ("Python", "разработчик", "Engineer"),
+        "Читаем каталог GeekJob отдельно от Telegram. Ищем по заголовкам на компьютере.",
+        selectable_market=True,
     ),
     "P13": Pilot(
         "remocate",
@@ -76,6 +94,18 @@ LIVE = {
         "В Telegram проверим публикации из настроенных публичных каналов.",
         selectable_market=True,
     ),
+    **{
+        pid: Pilot(
+            board.name.lower(),
+            board.name,
+            "ALL",
+            ("Engineer",),
+            f"{board.name} проверит вакансии компаний из {board.name.lower()}.json. "
+            "Поиск по заголовкам выполняется локально.",
+            selectable_market=True,
+        )
+        for pid, board in CAREER_BOARDS.items()
+    },
 }
 
 
@@ -95,6 +125,58 @@ class ApprovedAccess(SourceSettings):
         if self.basis.strip() == "synthetic-v1":
             raise ValueError("Real authorization required")
         return self
+
+
+class CareerAccess(SourceSettings):
+    # Board identifiers are path segments, never URLs. Keep the original case for Ashby.
+    boards: dict[str, str] = Field(min_length=1, max_length=8, repr=False)
+
+    @field_validator("boards")
+    @classmethod
+    def validate_boards(cls, boards):
+        if len({slug.lower() for slug in boards}) != len(boards):
+            raise ValueError("Duplicate board")
+        for slug, company in boards.items():
+            if (
+                not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}", slug)
+                or not company.strip()
+                or not company.isprintable()
+                or len(company) > 150
+                or "://" in company
+            ):
+                raise ValueError("Invalid board or employer")
+        return boards
+
+
+class HirifyAccess(ApprovedAccess):
+    api_key: SecretStr = Field(repr=False)
+    verified_career_sites_only: bool
+    # Group names are local. The actual filter codes come from the account's guide.
+    sources: dict[Literal["Global", "Ru-global"], str] = Field(min_length=1)
+    request_budget_path: str = Field(max_length=128, pattern=r"^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$")
+    max_pages: int = Field(default=1, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def validate_search(self):
+        if not re.fullmatch(r"[!-~]{1,8192}", self.api_key.get_secret_value()):
+            raise ValueError("Invalid API key")
+        codes = {code.lower() for code in self.sources.values()}
+        if not self.verified_career_sites_only or len(codes) != len(self.sources):
+            raise ValueError("Verified career sites required")
+        for code in codes:
+            if (
+                not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", code, re.ASCII)
+                or code in {"all", "any", "tg", "sources"}
+                or "telegram" in code
+                or "hirify" in code
+            ):
+                raise ValueError("Invalid career site code")
+        return self
+
+    def revision(self):
+        # SecretStr is redacted by model_dump_json. Never reuse another key's snapshot.
+        value = super().revision() + self.api_key.get_secret_value()
+        return "local-" + sha256(value.encode()).hexdigest()[:20]
 
 
 class TelegramAccess(SourceSettings):
@@ -164,6 +246,10 @@ class MailAccess(ApprovedAccess):
         return self
 
 
+class GeekJobCatalog(ApprovedAccess):
+    max_pages: int = Field(default=1, ge=1, le=5)
+
+
 class RemocateCatalog(ApprovedAccess):
     channel: Literal["HTML"]
     category: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -188,10 +274,13 @@ class RemocateMail(ApprovedAccess):
 
 
 _CONFIGS = {
+    "P02": TypeAdapter(HirifyAccess),
     "P14": TypeAdapter(FeedAccess),
     "P03": TypeAdapter(MailAccess),
+    "P04": TypeAdapter(GeekJobCatalog),
     "P13": TypeAdapter(RemocateCatalog | RemocateMail),
     "TG": TypeAdapter(TelegramAccess),
+    **{pid: TypeAdapter(CareerAccess) for pid in CAREER_BOARDS},
 }
 
 

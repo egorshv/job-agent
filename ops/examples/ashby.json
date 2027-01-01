@@ -1,0 +1,12 @@
+{
+  "boards": {
+    "linear": "Linear",
+    "notion": "Notion",
+    "supabase": "Supabase",
+    "ramp": "Ramp",
+    "replit": "Replit",
+    "sentry": "Sentry",
+    "vanta": "Vanta",
+    "perplexity": "Perplexity"
+  }
+}

@@ -170,6 +170,29 @@ def test_backoff_alerts_and_recovery(engine):
     assert Scheduler(engine, Policy(), clock).acquire(*SCOPE, interval=CYCLE) is None
 
 
+@pytest.mark.parametrize(
+    "code,delay,expected", [("RATE_LIMITED", DAY, DAY), ("ACCESS_DENIED", MINUTE, CYCLE)]
+)
+def test_failure_defers_next_run_without_retry(engine, code, delay, expected):
+    clock = Clock()
+    route = Route(provider_id="P16", channel="REST", policy_revision="1")
+    scope = ("x", route, "account", "feed")
+    scheduler = Scheduler(engine, Policy.synthetic("x", [route], START), clock)
+    first = scheduler.acquire(*scope, interval=CYCLE)
+    clock.now += MINUTE
+    failed_at = clock.now
+    scheduler.fail(first, code, next_allowed_at=failed_at + delay)
+    assert scheduler.result(first).status == "FAILED"
+    assert scheduler.result(first).warnings == (code,)
+    with engine.connect() as conn:
+        assert conn.execute(sa.select(t.task.c.done_at)).scalar_one() == failed_at
+    clock.now = failed_at + expected - timedelta(seconds=1)
+    assert scheduler.acquire(*scope, interval=CYCLE, fresh=True) is None
+    clock.now = failed_at + expected
+    second = scheduler.acquire(*scope, interval=CYCLE)
+    assert second.lease and second.ingest_id != first.ingest_id
+
+
 def test_service_roles(engine):
     # Both temporary NOLOGIN roles and all grants vanish on transaction rollback.
     api, worker = ("test_" + uuid4().hex for _ in range(2))
