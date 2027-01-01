@@ -10,7 +10,7 @@ from search_engine.domain.freshness import DAILY_DIGEST, SIX_HOUR_XML, WEEKLY_DI
 from search_engine.domain.market import GeoEvidence, classify
 from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
-from search_engine.providers import remocate
+from search_engine.providers import remocate, remoteok
 from search_engine.providers.batch import Batch
 from search_engine.providers.remote_job import download
 from search_engine.providers.telegram import valid_post
@@ -22,6 +22,7 @@ CREDIT = {
     "P14": "https://remote-job.ru",
     "P03": "https://hh.ru",
     "P13": remocate.ORIGIN,
+    "ROK": remoteok.ORIGIN,
 }
 _REMOTE = re.compile(r"/vacancy/(?:show/)?([1-9][0-9]{0,18})(?:/[\w-]+)?/?")
 _HH = re.compile(r"/vacancy/([1-9][0-9]{0,18})/?")
@@ -33,6 +34,8 @@ def valid_link(provider, url):
         return False
     if provider == "P13":
         return remocate.valid_job(url)
+    if provider == "ROK":
+        return remoteok.valid_job(url)
     if provider == "P12":
         return bool(
             re.fullmatch(

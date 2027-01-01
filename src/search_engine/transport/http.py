@@ -18,6 +18,7 @@ import httpx
 from search_engine.ports import Clock, Policy, Route
 
 _ORIGINS = {
+    ("ROK", "REST"): "remoteok.com",
     ("TG", "HTML"): "t.me",
     ("P14", "XML"): "remote-job.ru",
     ("P03", "EMAIL"): "gmail.googleapis.com",
@@ -219,6 +220,11 @@ class Http:
         ):
             raise Fault("INVALID_URL")
         headers = {"Host": self.host, "Accept-Encoding": "identity"}
+        if self.host == "remoteok.com":
+            if token is not None or target.raw_path != b"/api" or etag is not None:
+                raise Fault("INVALID_URL")
+            headers["User-Agent"] = "job-search-engine/0.1 (local job search)"
+            headers["Accept"] = "application/json"
         if token is not None:
             if not token or not token.isascii() or not token.isprintable() or " " in token:
                 raise Fault("INVALID_CREDENTIAL")

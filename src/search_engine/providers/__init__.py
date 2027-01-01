@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 
 from search_engine.ports import Market, Mode, Plan, Policy, Query, Record, Route
 
-from .catalog import CATALOG, LOCAL_TELEGRAM, Endpoint
+from .catalog import CATALOG, LOCAL_REMOTEOK, LOCAL_TELEGRAM, Endpoint
 
 
 class Subscription(Record):
@@ -163,11 +163,14 @@ class Registry:
             ("P13", "HTML"),
             ("P13", "EMAIL"),
             ("TG", "HTML"),
+            ("ROK", "REST"),
         }:
             return cls.authorized(route)
         instance = cls()
         if route.provider_id == "TG":
             instance._catalog = (LOCAL_TELEGRAM,)
+        elif route.provider_id == "ROK":
+            instance._catalog = (LOCAL_REMOTEOK,)
         instance._active[(route.provider_id, route.channel)] = route
         instance._pilot = route
         return instance
