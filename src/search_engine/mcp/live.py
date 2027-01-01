@@ -47,18 +47,6 @@ def _finished(data, run_id, sources, channel):
 async def _run(client, payload, authorize, channel):
     sources = list(payload["sources"])
     body = dict(payload, public_read="P12" in sources, private_read=bool(set(sources) - {"P12"}))
-    if "P13" in sources:
-        if channel not in ("HTML", "EMAIL"):
-            raise LiveError("LIVE_DENIED")
-        settings = await _request(client, authorize, "GET", "/api/settings")
-        profile = settings["live"]["P13"]
-        if (
-            not isinstance(profile, dict)
-            or profile.get("issue")
-            or profile.get("channel") != channel
-        ):
-            raise LiveError("LIVE_DENIED")
-
     queued = await _request(client, authorize, "POST", "/api/live/runs", json=body)
     run_id = queued.get("id")
     if (
@@ -73,19 +61,8 @@ async def _run(client, payload, authorize, channel):
     while True:
         data = await _request(client, authorize, "GET", path, params={"source": sources})
         if _finished(data, run_id, sources, channel):
-            break
+            return data
         await asyncio.sleep(0.35)
-
-    # The combined view omits the Remocate channel. Check it against the same run.
-    if (
-        len(sources) > 1
-        and "P13" in sources
-        and any("P13" in item["sources"] for item in data["items"])
-    ):
-        part = await _request(client, authorize, "GET", path, params={"source": "P13"})
-        if not _finished(part, run_id, ["P13"], channel):
-            raise LiveError("LIVE_UNAVAILABLE")
-    return data
 
 
 async def search_live(
@@ -95,11 +72,17 @@ async def search_live(
     if type(port) is not int or not 1 <= port <= 65535:
         raise LiveError("LIVE_UNAVAILABLE")
     try:
+        # Bind both enqueue and polling to the authorized Remocate channel.
+        scope = "1"
+        if "P13" in payload["sources"]:
+            if channel not in ("HTML", "EMAIL"):
+                raise LiveError("LIVE_DENIED")
+            scope = f"mcp-p13-{channel}"
         async with (
             asyncio.timeout(50),
             httpx.AsyncClient(
                 base_url=f"http://127.0.0.1:{port}",
-                headers={"X-Search-Stand": "1"},
+                headers={"X-Search-Stand": scope},
                 trust_env=False,
                 follow_redirects=False,
                 timeout=8,
