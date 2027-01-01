@@ -29,6 +29,7 @@ AGENTS = {AGENT_DIR / f"{name}.toml" for name in ("core", "db", "int", "qa", "re
 LIMIT_KEY = "max_concurrent_threads_per_session"
 # SEARCH_ACCESS_DIR may point outside .search-access. Only the shipped examples are public.
 PROFILES = {
+    "geekjob.json",
     "hh.json",
     "remote-job.json",
     "remocate.json",

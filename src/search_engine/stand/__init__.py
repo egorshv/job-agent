@@ -29,7 +29,7 @@ from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
 type Term = Annotated[str, Field(min_length=1, max_length=100)]
-type Source = Literal["P12", "P02", "P03", "P13", "P14", "TG", "P16", "P17", "P18"]
+type Source = Literal["P12", "P02", "P03", "P04", "P13", "P14", "TG", "P16", "P17", "P18"]
 
 
 class Search(BaseModel):

@@ -61,6 +61,14 @@ LIVE = {
         ("Python", "разработчик", "программист"),
         "Для HeadHunter проверим письма с меткой jobs/hh без изменения подписки.",
     ),
+    "P04": Pilot(
+        "geekjob",
+        "GeekJob",
+        "ALL",
+        ("Python", "разработчик", "Engineer"),
+        "Читаем каталог GeekJob отдельно от Telegram. Ищем по заголовкам на компьютере.",
+        selectable_market=True,
+    ),
     "P13": Pilot(
         "remocate",
         "Remocate",
@@ -198,6 +206,10 @@ class MailAccess(ApprovedAccess):
         return self
 
 
+class GeekJobCatalog(ApprovedAccess):
+    max_pages: int = Field(default=1, ge=1, le=5)
+
+
 class RemocateCatalog(ApprovedAccess):
     channel: Literal["HTML"]
     category: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -224,6 +236,7 @@ class RemocateMail(ApprovedAccess):
 _CONFIGS = {
     "P14": TypeAdapter(FeedAccess),
     "P03": TypeAdapter(MailAccess),
+    "P04": TypeAdapter(GeekJobCatalog),
     "P13": TypeAdapter(RemocateCatalog | RemocateMail),
     "TG": TypeAdapter(TelegramAccess),
     **{pid: TypeAdapter(CareerAccess) for pid in CAREER_BOARDS},

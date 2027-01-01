@@ -10,7 +10,7 @@ from search_engine.domain.freshness import DAILY_DIGEST, SIX_HOUR_XML, WEEKLY_DI
 from search_engine.domain.market import GeoEvidence, classify
 from search_engine.domain.title import normalize_title
 from search_engine.ports import Observation
-from search_engine.providers import career_boards, remocate
+from search_engine.providers import career_boards, geekjob, remocate
 from search_engine.providers.batch import Batch
 from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.remote_job import download
@@ -22,6 +22,7 @@ CREDIT = {
     "P12": "https://himalayas.app",
     "P14": "https://remote-job.ru",
     "P03": "https://hh.ru",
+    "P04": geekjob.ORIGIN,
     "P13": remocate.ORIGIN,
 }
 _REMOTE = re.compile(r"/vacancy/(?:show/)?([1-9][0-9]{0,18})(?:/[\w-]+)?/?")
@@ -34,6 +35,8 @@ def valid_link(provider, url):
         return False
     if provider in CAREER_BOARDS:
         return bool(career_boards.listing(provider, url))
+    if provider == "P04":
+        return geekjob.valid_job(url)
     if provider == "P13":
         return remocate.valid_job(url)
     if provider == "P12":

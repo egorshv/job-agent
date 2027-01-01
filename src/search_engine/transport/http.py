@@ -21,6 +21,7 @@ _ORIGINS = {
     ("TG", "HTML"): "t.me",
     ("P14", "XML"): "remote-job.ru",
     ("P03", "EMAIL"): "gmail.googleapis.com",
+    ("P04", "HTML"): "geekjob.ru",
     ("P13", "EMAIL"): "gmail.googleapis.com",
     ("P13", "HTML"): "www.remocate.app",
     ("P12", "REST"): "himalayas.app",
@@ -225,6 +226,10 @@ class Http:
         board_path = _BOARD_PATHS.get(self.route.provider_id)
         if board_path and (
             token is not None or etag is not None or not re.fullmatch(board_path, target.raw_path)
+        ):
+            raise Fault("INVALID_URL")
+        if self.host == "geekjob.ru" and (
+            token is not None or not re.fullmatch(rb"/vacancies(?:\?page=[2-5])?", target.raw_path)
         ):
             raise Fault("INVALID_URL")
         if self.host == "www.remocate.app" and (
