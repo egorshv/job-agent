@@ -4,6 +4,7 @@ import base64
 import json
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -38,7 +39,7 @@ def configure(tmp_path, pid, **changes):
         data.update(channels=["@Job_Python", "geekjobs"])
     elif pid == "P13" and changes.get("channel", "HTML") == "HTML":
         data.update(channel="HTML", category="development", max_pages=2)
-    else:
+    elif pid in ("P03", "P13"):
         data.update(
             mailbox="owner@example.org",
             sender="news@hh.ru",
@@ -107,11 +108,11 @@ def pilot(engine, pid, responder, monkeypatch):
         yield search
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "TG", "ROK"])
 def test_requires_local_opt_in(access, pid):
     with ui({}) as client:
         settings = client.get("/api/settings").json()["live"]
-        assert set(settings) == {"P12", "P14", "P03", "P13", "TG"}
+        assert set(settings) == {"P12", "P14", "P03", "P13", "TG", "ROK"}
         assert settings[pid]["issue"] == "CONFIG_REQUIRED"
         path = "/api/live/runs"
         assert client.post(path, json=body(pid) | {"public_read": True}).status_code == 422
@@ -121,6 +122,7 @@ def test_requires_local_opt_in(access, pid):
             "TG": {"channels": ["job_python/1"]},
             "P13": {"category": "../jobs"},
             "P03": {"verified_mail_filter": False},
+            "ROK": {"feed_url": "https://example.org/api"},
         }[pid]
         configure(access, pid, **changes)
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
@@ -128,7 +130,7 @@ def test_requires_local_opt_in(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "RESTART_REQUIRED"
 
 
-@pytest.mark.parametrize("pid", ["P14", "P03", "P13"])
+@pytest.mark.parametrize("pid", ["P14", "P03", "P13", "ROK"])
 def test_feed_and_mail_still_require_current_approval(access, pid):
     with ui({}) as client:
         path = "/api/live/runs"
@@ -136,6 +138,90 @@ def test_feed_and_mail_still_require_current_approval(access, pid):
         assert client.post(path, json=body(pid)).json()["code"] == "CONFIG_INVALID"
         configure(access, pid, approved_until=now().isoformat())
         assert client.post(path, json=body(pid)).json()["code"] == "ACCESS_EXPIRED"
+
+
+@patch("search_engine.bootstrap.datetime")
+def test_remoteok_local_search_and_refresh(clock, engine, access, monkeypatch):
+    at = datetime(2026, 12, 29, 12, tzinfo=UTC)
+    clock.now.return_value = at
+    until = at + timedelta(hours=5)
+    configure(access, "ROK", approved_until=until.isoformat())
+    calls = []
+
+    def listing(key, location, age):
+        stamp = at - timedelta(hours=age)
+        return {
+            "id": str(key),
+            "position": "Python Engineer",
+            "company": "Example",
+            "location": location,
+            "date": stamp.isoformat(),
+            "epoch": int(stamp.timestamp()),
+            "url": f"https://remoteok.com/remote-jobs/remote-python-engineer-example-{key}",
+            "apply_url": "https://example.org/private-value",
+            "description": "private-value",
+        }
+
+    worldwide = listing(12345, "Worldwide", 2)
+    unknown = listing(12346, "Remote", 3)
+    ru = listing(12347, "Russia", 30)
+
+    def respond(request):
+        assert request.method == "GET" and str(request.url) == "https://remoteok.com/api"
+        assert not {"authorization", "cookie"} & request.headers.keys()
+        calls.append(request.url)
+        if len(calls) > 1:
+            return httpx.Response(200, json={"error": "unexpected format"})
+        return httpx.Response(200, json=[{"legal": "private-value"}, ru, worldwide, unknown, ru])
+
+    with pilot(engine, "ROK", respond, monkeypatch) as search:
+        settings = check.api("settings")
+        assert "ROK" not in settings["sources"]
+        spec = settings["live"]["ROK"]
+        assert spec["name"] == "Remote OK" and spec["config_file"] == "remoteok.json"
+        assert spec["selectable_market"] and spec["market"] == "INTERNATIONAL"
+        assert spec["minutes"] == 240 and not calls
+        first = check.check(True, check.BY_NAME["remoteok"], ["Python"])
+        assert first["ok"] and first["source"] == "remoteok"
+        assert first["received"] == 4 and first["attempts"] == 1
+        assert first["verified_now"] == first["unique"] == first["unknown_market_matches"] == 1
+        cached = search()
+        assert cached["stats"]["attempts"] == cached["stats"]["verified_now"] == 0
+        (item,) = cached["items"]
+        assert item["url"] == ru["url"] and item["markets"] == ["RU"]
+        assert item["company"] == "Example" and item["job_location"] == "Russia"
+        assert item["work_format"] == "REMOTE" and item["status"] == "LISTED"
+        assert item["attribution"] == "https://remoteok.com" and item["date_kind"] == "published"
+        assert datetime.fromisoformat(item["date"]) == at - timedelta(hours=30)
+        assert datetime.fromisoformat(item["valid_until"]) == until
+        (other,) = cached["unknown_market_items"]
+        assert other["url"] == unknown["url"] and not other["markets"]
+        query = body("ROK") | {"market": "ALL", "published_within_hours": 24}
+        day = check.api(check.api("live/runs", query)["path"])
+        assert [i["url"] for i in day["items"]] == [worldwide["url"], unknown["url"]]
+        assert day["stats"]["unique"] == 2 and day["stats"]["reasons"]["OUTSIDE_PERIOD"] == 1
+        assert not day.get("unknown_market_items") and len(calls) == 1
+        clock.now.return_value = at + timedelta(hours=4)
+        failed = search()
+        assert "REMOTEOK_FORMAT" in failed["warnings"] and len(calls) == 2
+        assert failed["items"] == [item] and failed["stats"]["verified_now"] == 0
+        with engine.connect() as conn:
+            assert "private-value" not in str(conn.scalars(sa.select(t.observation.c.body)).all())
+
+
+def test_remoteok_withdrawn_before_worker_blocks_read(engine, access):
+    config = configure(access, "ROK")
+    service = live_service(
+        engine, provider="ROK", transport=httpx.MockTransport(lambda _: pytest.fail("network"))
+    )
+    with ui({"live_rok": service}) as client:
+        accepted = client.post("/api/live/runs", json=body("ROK"))
+        assert accepted.status_code == 202
+        config.unlink()
+        assert service.work_once()
+        assert client.get("/api/" + accepted.json()["path"]).json()["code"] == "CONFIG_REQUIRED"
+        with engine.connect() as conn:
+            assert not conn.scalar(sa.select(t.quota_debit.c.units))
 
 
 def feed(rows, stamp=None, etag='"v1"'):
