@@ -24,7 +24,7 @@ FIELDS = frozenset(
         "work_format",
     }
 )
-_JOB = re.compile(r"https://remoteok\.com/remote-jobs/remote-[a-z0-9_-]+-([1-9][0-9]{0,18})")
+_JOB = re.compile(r"https://(?ai:remoteok\.com)/remote-jobs/remote-[a-z0-9_-]+-([1-9][0-9]{0,18})")
 _COUNTRIES = {c.name.casefold(): c.alpha2 for c in countries}
 _COUNTRIES.update(
     {"russia": "RU", "united states": "US", "usa": "US", "uk": "GB", "united kingdom": "GB"}
