@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from secrets import token_urlsafe
+from secrets import token_bytes, token_urlsafe
 from threading import Event, Lock
 from time import perf_counter
 from uuid import UUID, uuid4
@@ -30,7 +30,7 @@ import sqlalchemy as sa
 
 from search_engine.api import create_app
 from search_engine.bootstrap import Service
-from search_engine.bootstrap.access import Credentials, Principal
+from search_engine.bootstrap.access import Credentials, set_password
 from search_engine.policy import Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
@@ -297,11 +297,12 @@ def peak_mib():
 
 def run(count, timeout, engine, tag):
     now = datetime.now(UTC)
-    token = token_urlsafe()
+    auth = Credentials(token_bytes(32))
+    token = auth.issue(set_password(engine, OWNER, token_urlsafe(), now), now).access_token
     policy = Policy.synthetic(OWNER, ROUTES, now)
     service = TimedService(
         engine,
-        credentials=Credentials({token: Principal(OWNER, "operator")}),
+        credentials=auth,
         policy=policy,
         registry=Registry.synthetic(ROUTES),
         ingestion=SyntheticIngestion(),

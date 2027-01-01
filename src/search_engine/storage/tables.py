@@ -42,6 +42,42 @@ app_user = table(
     sa.UniqueConstraint("owner"),
     sa.CheckConstraint("owner ~ '[^[:space:]]'"),
 )
+user_credential = table(
+    "user_credential",
+    col("user_id", UUID, key=True),
+    col("password_hash"),
+    col("version", UUID, default=sa.text("gen_random_uuid()")),
+    sa.UniqueConstraint("user_id"),
+    sa.CheckConstraint("password_hash <> ''"),
+    ref("app_user", "user_id", ondelete="RESTRICT"),
+)
+user_settings = table(
+    "user_settings",
+    col("user_id", UUID, key=True),
+    col("refresh_mode"),
+    col("page_size", sa.Integer),
+    sa.CheckConstraint("refresh_mode IN ('auto', 'local', 'fresh')"),
+    sa.CheckConstraint("page_size BETWEEN 1 AND 100"),
+    ref("app_user", "user_id", ondelete="RESTRICT"),
+)
+saved_search = table(
+    "saved_search",
+    col("user_id", UUID),
+    pk("saved_search_id"),
+    col("name"),
+    col("request", JSONB),
+    col("created_at", UTC),
+    sa.CheckConstraint("length(name) <= 120 AND name ~ '[^[:space:]]'"),
+    sa.CheckConstraint("jsonb_typeof(request) = 'object'"),
+    ref("app_user", "user_id", ondelete="RESTRICT"),
+)
+sa.Index(
+    "ix_saved_search_list",
+    saved_search.c.owner,
+    saved_search.c.user_id,
+    saved_search.c.created_at.desc(),
+    saved_search.c.saved_search_id,
+)
 provider_route = table(
     "provider_route",
     col("route_id", key=True),

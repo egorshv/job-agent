@@ -1,1 +1,1 @@
-"""Optional, synthetic-only MCP interface to Job Search Engine."""
+"""Optional MCP interface for Demo and explicitly authorized local Live search."""

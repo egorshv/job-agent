@@ -63,6 +63,15 @@ LOCAL_TELEGRAM = Manifest(
     limitation="PUBLIC_PREVIEW_ONLY",
 )
 
+LOCAL_REMOTEOK = Manifest(
+    provider_id="ROK",
+    name="Remote OK",
+    readiness="REQUIRES_PERMISSION",
+    endpoints=(Endpoint(channel="REST", capability="FEED", quota_group="remoteok"),),
+    fallback="MANUAL_REVIEW_ONLY",
+    limitation="RECENT_LISTINGS_ONLY",
+)
+
 CAREER_BOARDS: dict[str, Manifest] = {
     provider: Manifest(
         provider_id=provider,

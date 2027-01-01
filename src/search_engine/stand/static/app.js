@@ -43,6 +43,7 @@ const errors = {
   REMOCATE_FORMAT:'В каталоге Remocate не распознаны карточки вакансий. Проверьте категорию и формат страницы.',
   REMOCATE_PAGINATION:'Страницы Remocate повторяются или ссылка на следующую страницу изменилась. Загрузка остановлена.',
   REMOCATE_PAGE_LIMIT:'В каталоге есть ещё вакансии. Достигнут лимит страниц из remocate.json.',
+  REMOTEOK_FORMAT:'В ленте Remote OK не удалось распознать вакансии. Проверьте формат ответа API.',
   TELEGRAM_FORMAT:'Не удалось разобрать страницу Telegram. Проверьте название канала и доступность публичного предпросмотра.',
   NO_RECENT_POSTS:'На просмотренных страницах нет свежих распознанных вакансий.',
   DIGEST_LINK_ONLY:'Письмо содержит ссылку на подборку без карточек вакансий.',
@@ -174,6 +175,7 @@ function dateHint() {
   const hints = [];
   if (live && $('period').value) {
     if (ids.includes('P12')) hints.push('Для Himalayas учитываем дату обновления.');
+    if (ids.includes('ROK')) hints.push('Для Remote OK учитываем дату публикации.');
     if (ids.includes('P16')) hints.push('Для Greenhouse учитываем дату обновления.');
     if (ids.includes('P17')) hints.push('Если Lever не передал дату, вакансия видна только без ограничения по времени.');
     if (ids.includes('P02')) hints.push('В карточках Hirify нет даты публикации. Снимите ограничение по времени, чтобы их увидеть.');
@@ -323,7 +325,7 @@ function job(item) {
       locations ? locations.join(', ') || 'Кандидаты из любой страны' : 'Не указаны'));
     const dateLabel = {
       P02:'Получено',P12:'Проверено',P14:'Выгрузка создана',P04:'В каталоге на',P13:item.date ? null : 'В каталоге на',
-      P16:'В каталоге на',P17:'В каталоге на',P18:'В каталоге на'
+      ROK:'Получено из ленты',P16:'В каталоге на',P17:'В каталоге на',P18:'В каталоге на'
     }[item.sources[0]];
     if (dateLabel) extra.append(pair(dateLabel,new Date(item.checked_at).toLocaleString('ru')));
     const links = el('div','links');

@@ -99,6 +99,7 @@ def test_signals_survive_restarts_then_clear_on_valid_zero(day):
             == expected
         )
         day.now += INTERVAL
+        day.renew_token()
 
 
 def test_expired_status_and_closure_across_search_scopes(day):

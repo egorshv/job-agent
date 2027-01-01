@@ -8,7 +8,7 @@ repo=$(git rev-parse --show-toplevel)
 case "$(realpath -m -- "$SE_SECRETS")" in "$repo"/* | "$repo") exit 2 ;; esac
 mkdir -m 700 -- "$SE_SECRETS"
 cd "$SE_SECRETS"
-for name in db_password operator recipient cursor backup_key; do
+for name in db_password jwt_signing_key cursor backup_key; do
     openssl rand -hex 32 > "$name"
 done
 # Local Compose bind mounts ignore uid/gid settings. The parent stays at 0700.

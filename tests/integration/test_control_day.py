@@ -148,6 +148,7 @@ def test_errors_before_side_effects_and_concurrent_replay(corpus):
     assert not day.service.work_once()
     verify(day, "A", paths[0])
     day.now += timedelta(days=7)
+    day.renew_token()
     assert day.client.get(paths[0]).status_code == 410
     assert (
         day.client.post(

@@ -4,7 +4,9 @@
 
 Для работы над кодом начните с [правил для агентов](AGENTS.md) и [настройки окружения](DEVELOPMENT.md).
 
-**[Подключить модель через MCP](docs/job-search-engine/mcp.md)** можно по stdio или Streamable HTTP. Инструмент `search_jobs` ищет по синтетическим вакансиям Demo в памяти. Для него достаточно Python 3.12 и uv.
+В [защищённом сервисе](ops/README.md#аккаунты-и-вход) доступны [вход по JWT, личные настройки, сохранённые поиски и MCP](docs/job-search-engine/contracts/accounts.md). У каждого пользователя собственные данные. Обычный стенд Demo/Live запускается отдельно без входа.
+
+**[Подключить модель через MCP](docs/job-search-engine/mcp.md)** можно по stdio или Streamable HTTP. По умолчанию `search_jobs` ищет по синтетическим вакансиям Demo в памяти. Для [локального Live](docs/job-search-engine/mcp.md#live-для-локального-hermes) нужны stdio, запущенный стенд и отдельный допуск на передачу по каждому источнику.
 
 Запустите стенд из корня проекта с установленным Docker Compose v2.
 
@@ -21,6 +23,8 @@ docker compose up
 Himalayas доступен сразу. Для **[Hirify](docs/job-search-engine/local-stand.md#hirify)** настройте ключ Agent API и разрешённые группы карьерных сайтов в `.search-access/hirify.json`. Для Remote-job.ru нужна согласованная XML-выгрузка, для HeadHunter — уведомления автопоиска в выделенном Gmail. Для **[Remocate](docs/job-search-engine/local-stand.md#remocate)** выберите каталог или еженедельный дайджест Gmail в `.search-access/remocate.json`. Для **[Telegram](docs/job-search-engine/local-stand.md#telegram)** укажите публичные каналы в локальном файле `.search-access/telegram.json`. Бот, токен и вход в аккаунт не нужны. Временная база очищается при остановке. Используйте стенд только на своём компьютере.
 
 **[GeekJob](docs/job-search-engine/local-stand.md#geekjob)** читает каталог отдельно от канала `@geekjobs`. Для подключения укажите основание и срок доступа в `.search-access/geekjob.json`. Поиск по заголовкам выполняется на компьютере.
+
+**[Remote OK](docs/job-search-engine/local-stand.md#remote-ok)** загружает ленту и фильтрует заголовки локально. Для подключения укажите основание и срок доступа в `.search-access/remoteok.json`.
 
 [Инструкция и проверка Live](docs/job-search-engine/local-stand.md) · [Передача работы следующему агенту](docs/job-search-engine/handoff.md)
 

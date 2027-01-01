@@ -140,6 +140,7 @@ def test_private_paths_outside_default_access_dir(repo):
         "remocate.json",
         "telegram.json",
         "remote-job.json",
+        "remoteok.json",
         "greenhouse.json",
         "lever.json",
         "ashby.json",

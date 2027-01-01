@@ -8,7 +8,7 @@ from threading import Event
 from time import monotonic
 
 import uvicorn
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from search_engine.api import create_app
@@ -20,6 +20,7 @@ from search_engine.bootstrap.permits import load_permits
 from search_engine.policy.audit import PostgresAudit
 from search_engine.providers import Registry
 from search_engine.storage.lifecycle import purge
+from search_engine.storage.tables import app_user
 from search_engine.worker.queue import LeaseLost
 
 logger = logging.getLogger(__name__)
@@ -40,10 +41,8 @@ def configure(env, *, worker=False):
             options.update(
                 ingestion=LiveSearch(engine, permits, now, cfg.get("HIMALAYAS_API_KEY") or None)
             )
-    auth = Credentials.from_env({} if worker else cfg)
+    auth = None if worker else Credentials.from_env(cfg)
     secret = cfg.get("SEARCH_CURSOR_SECRET") or None
-    if cfg.get("SEARCH_RECIPIENT_TOKEN") and not worker and not secret:
-        raise ValueError("Recipient requires a cursor signing secret")
     return Service(
         engine, credentials=auth, cursor_secret=secret.encode() if secret else None, **options
     )
@@ -57,8 +56,14 @@ def worker_loop(service, owner):
     while not stop.is_set():
         try:
             if monotonic() >= next_purge:
-                with service.db.begin() as conn:
-                    purge(conn, owner, service.clock())
+                # Keep the configured ingestion owner even before the first login or search.
+                with service.db.connect() as conn:
+                    owners = set(conn.scalars(select(app_user.c.owner))) | {owner}
+                for current in sorted(owners):
+                    if stop.is_set():
+                        break
+                    with service.db.begin() as conn:
+                        purge(conn, current, service.clock())
                 next_purge = monotonic() + 60
             if not service.work_once():
                 stop.wait(0.1)

@@ -29,7 +29,6 @@ def complete(day, name):
 def retrieve(day, location, cursor=None, expected=200):
     response = day.client.get(
         location + "/results",
-        headers=day.recipient,
         params={} if cursor is None else {"cursor": cursor},
     )
     assert response.status_code == expected, response.text
@@ -47,7 +46,6 @@ def test_control_day_as_recipient(corpus):
     day = corpus
     for name, case in day.runs.items():
         path = complete(day, name)
-        assert day.client.get(path + "/results").status_code == 403
         cursor = None
         items = []
         reports = []
@@ -102,10 +100,12 @@ def test_cursor_is_bound_to_run_permissions_and_time(corpus):
     assert smaller["report"]["unique_deliverable"] == 2
     assert "P12" not in json.dumps(smaller)
     day.now += timedelta(hours=4)
+    day.renew_token()
     empty = retrieve(day, first)
     assert empty["items"] == [] and empty["report"]["unique_deliverable"] == 0
     assert empty["report"]["sources"] == [] and empty["next_cursor"] is None
     day.now += timedelta(days=7)
+    day.renew_token()
     retrieve(day, first, expected=410)
 
 
@@ -252,7 +252,7 @@ def test_durable_revocation_while_projecting(corpus, monkeypatch):
         return result
 
     monkeypatch.setattr(day.service.search, "evaluate", revoke_during_read)
-    response = day.client.get(path + "/results", headers=day.recipient)
+    response = day.client.get(path + "/results")
     assert response.status_code in (409, 410)
     assert "items" not in response.json()
 
