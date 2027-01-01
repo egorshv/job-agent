@@ -281,6 +281,20 @@ def error(code, status):
     return JSONResponse({"code": code}, status_code=status, headers={"Cache-Control": "no-store"})
 
 
+def _check_channel(request: Request, sources, services):
+    """Bind the MCP permission to the channel of the actual running service."""
+    marker = request.headers["x-search-stand"]
+    if marker == "1":
+        return
+    service = services.get(service_key("P13"))
+    if (
+        "P13" not in sources
+        or service is None
+        or marker != f"mcp-p13-{service.ingestion.permits.route.channel}"
+    ):
+        raise Problem(403, "LOCAL_ONLY")
+
+
 def create_app(runtime=start):
     @asynccontextmanager
     async def lifespan(app):
@@ -296,9 +310,13 @@ def create_app(runtime=start):
         # Block cross-origin reads and writes, including simple form POSTs.
         if request.url.path.startswith("/api/"):
             origin = request.headers.get("origin")
-            if request.headers.get("x-search-stand") != "1" or (
-                origin is not None and origin != f"http://{request.headers.get('host')}"
+            markers = request.headers.getlist("x-search-stand")
+            if markers != ["1"] and not (
+                request.url.path.startswith("/api/live/runs")
+                and markers in (["mcp-p13-HTML"], ["mcp-p13-EMAIL"])
             ):
+                return error("LOCAL_ONLY", 403)
+            if origin is not None and origin != f"http://{request.headers.get('host')}":
                 return error("LOCAL_ONLY", 403)
             if request.method == "POST":
                 size = request.headers.get("content-length", "")
@@ -352,9 +370,10 @@ def create_app(runtime=start):
         }
 
     @app.post("/api/{mode}/runs", status_code=202)
-    def submit(mode: Mode, body: Search):
+    def submit(request: Request, mode: Mode, body: Search):
         selected = set(body.sources)
         services = app.state.services
+        _check_channel(request, selected, services)
         if len(selected) != len(body.sources):
             raise Problem(422, "INVALID_STRUCTURE")
         if mode == "live":
@@ -398,13 +417,19 @@ def create_app(runtime=start):
         return {"id": run_id, "status": "QUEUED", "path": path}
 
     @app.get("/api/{mode}/runs/{run_id}")
-    def result(mode: Mode, run_id: UUID, source: Annotated[list[Source] | None, Query()] = None):
+    def result(
+        request: Request,
+        mode: Mode,
+        run_id: UUID,
+        source: Annotated[list[Source] | None, Query()] = None,
+    ):
         services = app.state.services
         if mode == "demo":
             if source is not None:
                 raise Problem(422, "PUBLIC_SCOPE")
             return view(services[mode], mode, services[mode].get(mode, run_id))
         sources = source or ["P12"]  # Backwards-compatible with the initial stand.
+        _check_channel(request, sources, services)
         if len(set(sources)) != len(sources) or not set(sources) <= LIVE.keys():
             raise Problem(422, "PUBLIC_SCOPE")
         if len(sources) > 1:

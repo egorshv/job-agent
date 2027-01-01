@@ -4,7 +4,7 @@
 
 Для работы над кодом начните с [правил для агентов](AGENTS.md) и [настройки окружения](DEVELOPMENT.md).
 
-**[Подключить модель через MCP](docs/job-search-engine/mcp.md)** можно по stdio или Streamable HTTP. Инструмент `search_jobs` ищет по синтетическим вакансиям Demo в памяти. Для него достаточно Python 3.12 и uv.
+**[Подключить модель через MCP](docs/job-search-engine/mcp.md)** можно по stdio или Streamable HTTP. По умолчанию `search_jobs` ищет по синтетическим вакансиям Demo в памяти. Для [локального Live](docs/job-search-engine/mcp.md#live-для-локального-hermes) нужны stdio, запущенный стенд и отдельный допуск на передачу по каждому источнику.
 
 Запустите стенд из корня проекта с установленным Docker Compose v2.
 
