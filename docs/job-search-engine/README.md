@@ -15,6 +15,7 @@
 | Подключение источников | [Матрица 18 × 39](capabilities.csv) · [Проверка условий](evidence.md) · [Реестр и транспорт](providers.md) |
 | Контракты ядра | [Поиск и отчёт](search.md) · [Данные, идентификация и права](data.md) |
 | Проверяемые примеры | [Схема запроса](contracts/search-request.schema.json) · [Схема ответа](contracts/result-page.schema.json) · [Страница](contracts/result-page.example.json) · [Приёмочные векторы](contracts/cases.json) |
+| MCP для синтетического Demo | [Подключение модели](mcp.md) · [Инструмент search_jobs](contracts/mcp.md) · [Граница данных](adr/0022-mcp.md) |
 
 ## 1. Граница и выбор архитектуры
 
