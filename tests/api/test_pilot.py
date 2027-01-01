@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from secrets import token_urlsafe
+from secrets import token_bytes, token_urlsafe
 
 import httpx
 import pytest
@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from search_engine.api import create_app
 from search_engine.bootstrap import Service
-from search_engine.bootstrap.access import Credentials
+from search_engine.bootstrap.access import Credentials, set_password
 from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import Permits
 from search_engine.policy import BASE_FIELDS, OPTIONAL, Grant
@@ -79,8 +79,8 @@ def test_probe_never_uses_credentials_or_follows_links():
 def test_authorized_api_ingests_status_and_caches(engine):
     at = datetime.now(UTC)
     scope = permits(at)
-    token = token_urlsafe()
-    auth = Credentials.from_env({"SEARCH_OPERATOR_TOKEN": token})
+    auth = Credentials(token_bytes(32))
+    token = auth.issue(set_password(engine, "local", token_urlsafe(), at), at).access_token
     calls = []
 
     def answer(request):
@@ -123,7 +123,7 @@ def test_location_filter_survives_snapshot_replay_without_country_names(engine):
     transport = httpx.MockTransport(lambda _: httpx.Response(200, json=next(replies)))
     service = Service(
         engine,
-        credentials=Credentials({}),
+        credentials=None,
         registry=Registry.authorized(ROUTE),
         policy=scope.policy(),
         clock=lambda: at,

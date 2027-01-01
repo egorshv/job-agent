@@ -9,7 +9,6 @@ from time import monotonic
 import sqlalchemy as sa
 
 from search_engine.bootstrap import Service, now
-from search_engine.bootstrap.access import Credentials
 from search_engine.bootstrap.demo import CASES, ROUTES, SOURCES, demo_observations
 from search_engine.bootstrap.himalayas import LiveSearch
 from search_engine.bootstrap.permits import Permits
@@ -60,7 +59,7 @@ def demo_service(db):
     policy = Policy.synthetic("demo", ROUTES.values(), at)
     seed(db, "demo", demo_observations(at), at, policy)
     return Service(
-        db, credentials=Credentials({}), registry=Registry.synthetic(ROUTES.values()), policy=policy
+        db, credentials=None, registry=Registry.synthetic(ROUTES.values()), policy=policy
     )
 
 
@@ -230,7 +229,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
     service_type = _BoardSession if local_board else Service
     return service_type(
         db,
-        credentials=Credentials({}),
+        credentials=None,
         registry=Registry.local_pilot(route),
         policy=Policy(grants),
         ingestion=ingestion,

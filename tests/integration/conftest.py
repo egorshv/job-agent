@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from search_engine.api import create_app
 from search_engine.bootstrap import Service
-from search_engine.bootstrap.access import Credentials, Principal
+from search_engine.bootstrap.access import Credentials, set_password
 from search_engine.policy import Policy
 from search_engine.ports import Observation, Route
 from search_engine.providers import Registry
@@ -40,24 +40,23 @@ class ControlDay:
             key: self.observation(key, job, p, markets, title, freshness)
             for key, job, p, markets, title, freshness in self.cases["corpus"]
         }
-        op, down = token_urlsafe(), token_urlsafe()
-        self.operator = {"Authorization": f"Bearer {op}"}
-        self.recipient = {"Authorization": f"Bearer {down}"}
+        self.password = token_urlsafe()
+        self.account = set_password(engine, self.owner, self.password, self.now)
         self.service = Service(
             engine,
             registry=Registry.synthetic(channels),
             policy=self.policy,
             ingestion=SyntheticIngestion(),
-            credentials=Credentials(
-                {
-                    op: Principal(self.owner, "operator"),
-                    down: Principal(self.owner, "downstream", "agent"),
-                }
-            ),
+            credentials=Credentials(token_bytes(32)),
             clock=lambda: self.now,
             page_size=2,
             cursor_secret=token_bytes(32),
         )
+
+    def renew_token(self):
+        """Get a fresh JWT after jumping across an access token lifetime."""
+        token = self.service.credentials.issue(self.account, self.now)
+        self.client.headers["Authorization"] = "Bearer " + token.access_token
 
     @staticmethod
     def job_id(label):
@@ -106,8 +105,9 @@ class ControlDay:
 @pytest.fixture
 def day(engine):
     fixture = ControlDay(engine)
-    with TestClient(create_app(fixture.service), headers=fixture.operator) as client:
+    with TestClient(create_app(fixture.service)) as client:
         fixture.client = client
+        fixture.renew_token()
         yield fixture
 
 

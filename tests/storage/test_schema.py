@@ -24,7 +24,7 @@ def test_schema_from_zero_then_repeat(blank_engine):
     migrate(blank_engine)
     with blank_engine.begin() as conn:
         assert compare_metadata(MigrationContext.configure(conn), t.metadata) == []
-        assert conn.scalar(sa.text("select version_num from alembic_version")) == "0004"
+        assert conn.scalar(sa.text("select version_num from alembic_version")) == "0005"
         with pytest.raises(ValueError):
             grant_service_access(conn, "same", "same")
         with pytest.raises(ValueError):
