@@ -31,6 +31,7 @@ LIMIT_KEY = "max_concurrent_threads_per_session"
 PROFILES = {
     "geekjob.json",
     "hh.json",
+    "hirify.json",
     "remote-job.json",
     "remocate.json",
     "remocate-mail.json",

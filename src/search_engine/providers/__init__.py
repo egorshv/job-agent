@@ -159,6 +159,7 @@ class Registry:
         """The stand has exactly one owner-authorized route per isolated schema."""
         board = CAREER_BOARDS.get(route.provider_id) if route.channel == "REST" else None
         if not board and (route.provider_id, route.channel) not in {
+            ("P02", "REST"),
             ("P14", "XML"),
             ("P03", "EMAIL"),
             ("P04", "HTML"),

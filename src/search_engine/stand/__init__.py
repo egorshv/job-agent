@@ -24,7 +24,14 @@ from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.local_jobs import valid_listing
 from search_engine.search.matching import listing_date
 from search_engine.stand.runtime import CASES, ROUTES, SOURCES, start
-from search_engine.stand.sources import LIVE, MAX_LIVE_TERMS, describe, readiness, service_key
+from search_engine.stand.sources import (
+    LIVE,
+    MAX_HIRIFY_TERMS,
+    MAX_LIVE_TERMS,
+    describe,
+    readiness,
+    service_key,
+)
 from search_engine.storage import tables as t
 
 type Mode = Literal["demo", "live"]
@@ -126,6 +133,8 @@ def view(service, mode, run, source=None):
             )
             if source == "P12":
                 item["location_requirements"] = row.location_requirements
+            elif source == "P02":
+                item["work_format"] = row.work_format
             elif source == "P13" or source in CAREER_BOARDS:
                 item.update(work_format=row.work_format, job_location=row.job_location)
                 if source == "P13":
@@ -356,6 +365,8 @@ def create_app(runtime=start):
                 )
             ):
                 raise Problem(422, "PUBLIC_SCOPE")
+            if "P02" in selected and len(body.title_keywords) > MAX_HIRIFY_TERMS:
+                raise Problem(422, "HIRIFY_TOO_MANY_TERMS")
             if len(body.title_keywords) > MAX_LIVE_TERMS:
                 raise Problem(422, "TOO_MANY_TERMS")
             # All access checks precede the first enqueue, including mixed public/private runs.

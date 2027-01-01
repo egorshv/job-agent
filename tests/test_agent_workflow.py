@@ -136,6 +136,7 @@ def test_private_paths_outside_default_access_dir(repo):
     names = [
         "geekjob.json",
         "hh.json",
+        "hirify.json",
         "remocate.json",
         "telegram.json",
         "remote-job.json",

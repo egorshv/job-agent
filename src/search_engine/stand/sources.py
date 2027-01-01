@@ -26,6 +26,7 @@ from search_engine.transport.http import Fault
 
 ACCESS = Path("/run/search-access")
 MAX_LIVE_TERMS = 10
+MAX_HIRIFY_TERMS = 3
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,14 @@ LIVE = {
         ("Engineer",),
         f"В Himalayas отправятся до {MAX_LIVE_TERMS} поисковых фраз. "
         "Проверим до 12 карточек с первых страниц.",
+    ),
+    "P02": Pilot(
+        "hirify",
+        "Hirify",
+        "ALL",
+        ("Engineer",),
+        f"Hirify получит до {MAX_HIRIFY_TERMS} фраз для поиска по названиям вакансий на карьерных сайтах.",
+        selectable_market=True,
     ),
     "P14": Pilot(
         "remote-job",
@@ -137,6 +146,37 @@ class CareerAccess(SourceSettings):
             ):
                 raise ValueError("Invalid board or employer")
         return boards
+
+
+class HirifyAccess(ApprovedAccess):
+    api_key: SecretStr = Field(repr=False)
+    verified_career_sites_only: bool
+    # Group names are local. The actual filter codes come from the account's guide.
+    sources: dict[Literal["Global", "Ru-global"], str] = Field(min_length=1)
+    request_budget_path: str = Field(max_length=128, pattern=r"^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$")
+    max_pages: int = Field(default=1, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def validate_search(self):
+        if not re.fullmatch(r"[!-~]{1,8192}", self.api_key.get_secret_value()):
+            raise ValueError("Invalid API key")
+        codes = {code.lower() for code in self.sources.values()}
+        if not self.verified_career_sites_only or len(codes) != len(self.sources):
+            raise ValueError("Verified career sites required")
+        for code in codes:
+            if (
+                not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", code, re.ASCII)
+                or code in {"all", "any", "tg", "sources"}
+                or "telegram" in code
+                or "hirify" in code
+            ):
+                raise ValueError("Invalid career site code")
+        return self
+
+    def revision(self):
+        # SecretStr is redacted by model_dump_json. Never reuse another key's snapshot.
+        value = super().revision() + self.api_key.get_secret_value()
+        return "local-" + sha256(value.encode()).hexdigest()[:20]
 
 
 class TelegramAccess(SourceSettings):
@@ -234,6 +274,7 @@ class RemocateMail(ApprovedAccess):
 
 
 _CONFIGS = {
+    "P02": TypeAdapter(HirifyAccess),
     "P14": TypeAdapter(FeedAccess),
     "P03": TypeAdapter(MailAccess),
     "P04": TypeAdapter(GeekJobCatalog),

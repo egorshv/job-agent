@@ -24,6 +24,8 @@ from search_engine.providers.career_boards import BOARD_INTERVAL, read_boards
 from search_engine.providers.career_boards import FIELDS as BOARD_FIELDS
 from search_engine.providers.catalog import CAREER_BOARDS
 from search_engine.providers.himalayas import FIELDS as HIMALAYAS_FIELDS
+from search_engine.providers.hirify import FIELDS as HIRIFY_FIELDS
+from search_engine.providers.hirify import Hirify
 from search_engine.providers.local_jobs import read_feed, read_mail
 from search_engine.providers.remocate import FIELDS as REMOCATE_FIELDS
 from search_engine.providers.remocate import read_catalog
@@ -33,6 +35,7 @@ from search_engine.stand.sources import (
     CareerAccess,
     FeedAccess,
     GeekJobCatalog,
+    HirifyAccess,
     MailAccess,
     RemocateCatalog,
     RemocateMail,
@@ -126,6 +129,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         access = configured(provider)
     if not (
         (provider == "P12" and access is None)
+        or (provider == "P02" and isinstance(access, HirifyAccess))
         or (provider == "P14" and isinstance(access, FeedAccess))
         or (provider == "P03" and isinstance(access, MailAccess))
         or (provider == "P04" and isinstance(access, GeekJobCatalog))
@@ -159,6 +163,8 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         end = min(end, access.approved_until)
     if provider == "P12":
         fields = HIMALAYAS_FIELDS
+    elif provider == "P02":
+        fields = HIRIFY_FIELDS
     elif provider == "P04":
         fields = geekjob.FIELDS
     elif provider == "P13":
@@ -189,7 +195,16 @@ def live_service(db, *, provider="P12", transport=None, access=None):
         )
         ingestion = LiveSearch(db, permits, now, transport=transport, interactive=True)
     else:
-        if provider == "P14":
+
+        def check_access():
+            if configured(provider).revision() != route.policy_revision:
+                raise Fault("RESTART_REQUIRED")
+
+        if provider == "P02":
+            limits = LocalLimits(route, grants, 12, 120)
+            interval = timedelta(hours=4)
+            hirify = Hirify(access, check_access)
+        elif provider == "P14":
             limits = LocalLimits(route, grants, 1, 6)
             interval = timedelta(hours=access.interval_hours)
         elif provider == "TG":
@@ -207,13 +222,12 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             limits = LocalLimits(route, grants, 1000 if provider == "P13" else 5000, 60000)
             interval = timedelta(minutes=15)
 
-        def check_access():
-            if configured(provider).revision() != route.policy_revision:
-                raise Fault("RESTART_REQUIRED")
-
-        def read(http, cursor, fetch_scope):
+        def read(http, cursor_or_phrases, fetch_scope):
             # A queued job must not use credentials from a changed configuration.
+            if provider == "P02":
+                return hirify.search(http, cursor_or_phrases)
             check_access()
+            cursor = cursor_or_phrases
             if provider == "P14":
                 return read_feed(http, cursor, access)
             if provider in CAREER_BOARDS:
@@ -245,7 +259,7 @@ def live_service(db, *, provider="P12", transport=None, access=None):
             read=read,
             interval=interval,
             transport=transport,
-            feed=True,
+            feed=provider != "P02",
         )
     service_type = _BoardSession if provider in CAREER_BOARDS else Service
     return service_type(

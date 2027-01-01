@@ -18,6 +18,7 @@ import httpx
 from search_engine.ports import Clock, Policy, Route
 
 _ORIGINS = {
+    ("P02", "REST"): "api.hirify.me",
     ("TG", "HTML"): "t.me",
     ("P14", "XML"): "remote-job.ru",
     ("P03", "EMAIL"): "gmail.googleapis.com",
@@ -232,6 +233,13 @@ class Http:
             token is not None or not re.fullmatch(rb"/vacancies(?:\?page=[2-5])?", target.raw_path)
         ):
             raise Fault("INVALID_URL")
+        if self.host == "api.hirify.me" and (
+            not token
+            or target.path
+            not in {"/api/agent/me", "/api/agent/filters/guide", "/api/agent/vacancies"}
+            or (target.path == "/api/agent/vacancies" and not target.params.get("sources"))
+        ):
+            raise Fault("INVALID_URL")
         if self.host == "www.remocate.app" and (
             token is not None
             or not re.fullmatch(
@@ -265,6 +273,8 @@ class Http:
             try:
                 return self._attempt(target, headers, units, accepted, stop)
             except Fault as exc:
+                if self.host == "api.hirify.me" and exc.status == 429:
+                    raise
                 if attempt == retries or exc.code not in _TRANSIENT | {"RATE_LIMITED"}:
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else 0.5 * 2**attempt
@@ -322,6 +332,17 @@ class Http:
             raise Fault("REDIRECT_BLOCKED", status)
         after = _delay(response.headers.get("retry-after"), self.clock())
         if status == 429:
+            if self.host == "api.hirify.me" and after is None:
+                try:
+                    error = Reply(status, self._body(response, stop)).json()["error"]
+                    seconds = error.get("retry_after")
+                    if type(seconds) is int and seconds > 0:
+                        after = seconds
+                    else:
+                        reset = datetime.fromisoformat(error["quota"]["reset_at"])
+                        after = max(0, (reset - self.clock()).total_seconds())
+                except (AttributeError, KeyError, TypeError, ValueError, Fault):
+                    pass
             raise Fault("RATE_LIMITED", status, after)
         if status == 403 and self.route.channel == "EMAIL":
             # Gmail distinguishes account throttling from an insufficient scope.
