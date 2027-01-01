@@ -70,7 +70,7 @@ def _tool(name, model, description):
     schema = model.model_json_schema()
     if "request" in schema["properties"]:
         request = REQUEST.schema.copy()
-        schema["$defs"] = request.pop("$defs")
+        schema.setdefault("$defs", {}).update(request.pop("$defs"))
         schema["properties"]["request"] = request
     return {"name": name, "description": description, "inputSchema": schema}
 
