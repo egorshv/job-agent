@@ -19,12 +19,24 @@ from search_engine.ports import Clock, Policy, Route
 
 _ORIGINS = {
     ("ROK", "REST"): "remoteok.com",
+    ("P02", "REST"): "api.hirify.me",
     ("TG", "HTML"): "t.me",
     ("P14", "XML"): "remote-job.ru",
     ("P03", "EMAIL"): "gmail.googleapis.com",
+    ("P04", "HTML"): "geekjob.ru",
     ("P13", "EMAIL"): "gmail.googleapis.com",
     ("P13", "HTML"): "www.remocate.app",
     ("P12", "REST"): "himalayas.app",
+    ("P16", "REST"): "boards-api.greenhouse.io",
+    ("P17", "REST"): "api.lever.co",
+    ("P18", "REST"): "api.ashbyhq.com",
+}
+
+_SLUG = rb"[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}"
+_BOARD_PATHS = {
+    "P16": rb"/v1/boards/" + _SLUG + rb"/jobs",
+    "P17": rb"/v0/postings/" + _SLUG + rb"\?mode=json&skip=(?:0|100|200)&limit=100",
+    "P18": rb"/posting-api/job-board/" + _SLUG,
 }
 
 
@@ -100,12 +112,21 @@ class Reply:
     content: bytes = field(repr=False)
     etag: str | None = field(default=None, repr=False)
 
-    def json(self) -> dict:
+    def _decode(self):
         try:
-            value = json.loads(self.content)
+            return json.loads(self.content)
         except (ValueError, RecursionError):
             raise Fault("INVALID_JSON") from None
+
+    def json(self) -> dict:
+        value = self._decode()
         if not isinstance(value, dict):
+            raise Fault("INVALID_JSON")
+        return value
+
+    def json_array(self) -> list:
+        value = self._decode()
+        if not isinstance(value, list):
             raise Fault("INVALID_JSON")
         return value
 
@@ -204,6 +225,22 @@ class Http:
             raise Fault("HOST_BLOCKED")
         if units < 1:
             raise Fault("INVALID_BUDGET")
+        board_path = _BOARD_PATHS.get(self.route.provider_id)
+        if board_path and (
+            token is not None or etag is not None or not re.fullmatch(board_path, target.raw_path)
+        ):
+            raise Fault("INVALID_URL")
+        if self.host == "geekjob.ru" and (
+            token is not None or not re.fullmatch(rb"/vacancies(?:\?page=[2-5])?", target.raw_path)
+        ):
+            raise Fault("INVALID_URL")
+        if self.host == "api.hirify.me" and (
+            not token
+            or target.path
+            not in {"/api/agent/me", "/api/agent/filters/guide", "/api/agent/vacancies"}
+            or (target.path == "/api/agent/vacancies" and not target.params.get("sources"))
+        ):
+            raise Fault("INVALID_URL")
         if self.host == "www.remocate.app" and (
             token is not None
             or not re.fullmatch(
@@ -236,11 +273,15 @@ class Http:
         stop = time.monotonic() + self.deadline
         if self._stop is not None:
             stop = min(stop, self._stop)
-        for attempt in range(self.retries + 1):
+        # Board requests require a fresh operator approval check before each GET.
+        retries = 0 if board_path else self.retries
+        for attempt in range(retries + 1):
             try:
                 return self._attempt(target, headers, units, accepted, stop)
             except Fault as exc:
-                if attempt == self.retries or exc.code not in _TRANSIENT | {"RATE_LIMITED"}:
+                if self.host == "api.hirify.me" and exc.status == 429:
+                    raise
+                if attempt == retries or exc.code not in _TRANSIENT | {"RATE_LIMITED"}:
                     raise
                 wait = exc.retry_after if exc.retry_after is not None else 0.5 * 2**attempt
                 if time.monotonic() + wait >= stop:
@@ -275,7 +316,10 @@ class Http:
             self.attempts.append(uuid4())
             response = self._transport.handle_request(request)
             try:
-                self.authorize()
+                # Board failures carry a denial or backoff in the status and headers.
+                # Preserve these across session expiry without consuming the body.
+                if self.route.provider_id not in _BOARD_PATHS or response.status_code == 200:
+                    self.authorize()
                 result = self._read(response, accepted, stop)
                 self.authorize()
                 return result
@@ -294,6 +338,17 @@ class Http:
             raise Fault("REDIRECT_BLOCKED", status)
         after = _delay(response.headers.get("retry-after"), self.clock())
         if status == 429:
+            if self.host == "api.hirify.me" and after is None:
+                try:
+                    error = Reply(status, self._body(response, stop)).json()["error"]
+                    seconds = error.get("retry_after")
+                    if type(seconds) is int and seconds > 0:
+                        after = seconds
+                    else:
+                        reset = datetime.fromisoformat(error["quota"]["reset_at"])
+                        after = max(0, (reset - self.clock()).total_seconds())
+                except (AttributeError, KeyError, TypeError, ValueError, Fault):
+                    pass
             raise Fault("RATE_LIMITED", status, after)
         if status == 403 and self.route.channel == "EMAIL":
             # Gmail distinguishes account throttling from an insufficient scope.

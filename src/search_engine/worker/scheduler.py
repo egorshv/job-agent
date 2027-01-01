@@ -1,7 +1,7 @@
 """Database-serialized route planning. The network is always outside transactions."""
 
 from dataclasses import dataclass
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -249,8 +249,15 @@ class Scheduler:
             )
             return facts
 
-    def fail(self, ticket: Ticket, code: str, retry_after: timedelta | None = None) -> None:
-        """Store a bounded technical fault code. A retry keeps the same ingest and subscribers."""
+    def fail(
+        self,
+        ticket: Ticket,
+        code: str,
+        retry_after: timedelta | None = None,
+        *,
+        next_allowed_at: datetime | None = None,
+    ) -> None:
+        """Retry the same ingest or end it and defer the next poll until next_allowed_at."""
         if not code or len(code) > 64 or not code.replace("_", "").isalnum() or not code.isupper():
             raise ValueError("invalid fault code")
         now = self.clock()
@@ -279,6 +286,9 @@ class Scheduler:
                 .values(status="FAILED", finished_at=now, facts={"warnings": [code]})
             )
             period = timedelta(seconds=state.interval_seconds)
+            next_at = now + period
+            if next_allowed_at is not None:
+                next_at = max(next_at, next_allowed_at)
             conn.execute(
                 t.schedule.update()
                 .filter_by(**ticket.key)
@@ -286,7 +296,7 @@ class Scheduler:
                     active_id=None,
                     missed=state.missed + 1 + (now - state.next_at) // period,
                     schema_errors=schema_errors,
-                    next_at=now + period,
+                    next_at=next_at,
                 )
             )
 

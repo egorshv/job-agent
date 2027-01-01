@@ -137,6 +137,70 @@ def test_versions_and_conflicting_keys(engine):
         assert conn.scalar(sa.select(sa.func.count()).select_from(t.observation)) == 4
 
 
+@pytest.mark.parametrize("provider,hours", [("P16", 8), ("P17", 8), ("P18", 4)])
+def test_new_board_read_renews_only_the_current_listing(engine, provider, hours):
+    from search_engine.ports import SnapshotGone
+    from search_engine.storage import PostgresStore
+    from search_engine.storage.lifecycle import purge
+
+    route = Route(provider_id=provider, channel="REST", policy_revision="1")
+    policy = Policy.synthetic("x", [route], AT)
+    store = PostgresStore(engine)
+    ttl = timedelta(hours=hours)
+
+    def receive(at):
+        item = row(at=at).model_copy(
+            update={"route": route, "valid_until": at + ttl, "retain_until": at + ttl}
+        )
+        (facts,) = seed(engine, "x", [item], at, policy)
+        return facts
+
+    assert receive(AT).new == 1
+    original = store.capture("x", (route,), AT, policy)
+    later = AT + timedelta(hours=5)
+    assert receive(later).unchanged == 1
+    if later < original.expires_at:
+        previous = store.read("x", original.snapshot_id, later, policy)
+        assert previous.expires_at == previous.observations[0].valid_until == AT + ttl
+        assert previous.observations[0].collected_at == AT
+    with pytest.raises(SnapshotGone):
+        store.read("x", original.snapshot_id, max(later, AT + ttl), policy)
+
+    check = AT + timedelta(hours=8, minutes=30)
+    with engine.begin() as conn:
+        assert purge(conn, "x", check)["observation"] == 0
+    current = store.capture("x", (route,), check, policy)
+    (item,) = current.observations
+    assert item.observation_id == original.observations[0].observation_id
+    assert item.collected_at == later
+    assert current.expires_at == item.retain_until == item.valid_until == later + ttl
+    with engine.begin() as conn:
+        assert purge(conn, "x", later + ttl)["observation"] == 1
+
+
+@pytest.mark.parametrize(
+    "provider,channel,elapsed,expected",
+    [("P16", "REST", 0, 8), ("P16", "REST", 5, 10), ("P16", "HTML", 5, 8), ("P12", "REST", 5, 8)],
+)
+def test_retention_respects_replay_storage_permission_and_route(
+    engine, provider, channel, elapsed, expected
+):
+    route = Route(provider_id=provider, channel=channel, policy_revision="1")
+    policy = Policy.synthetic("x", [route], AT)
+    policy = Policy(
+        g.model_copy(update={"end": AT + timedelta(hours=10)}) if g.operation == "store" else g
+        for g in policy._grants.values()
+    )
+    first = row().model_copy(update={"route": route, "retain_until": AT + timedelta(hours=8)})
+    seed(engine, "x", [first], AT, policy)
+    item = row(at=AT + timedelta(hours=elapsed)).model_copy(update={"route": route})
+    (facts,) = seed(engine, "x", [item], AT + timedelta(hours=5), policy)
+    assert facts.unchanged == 1
+    with engine.connect() as conn:
+        expiry = conn.execute(sa.select(t.observation.c.retain_until)).scalar_one()
+        assert expiry == AT + timedelta(hours=expected)
+
+
 def test_generation_published_once_complete(engine):
     from search_engine.storage.ingest import visible
 

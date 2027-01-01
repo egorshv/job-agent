@@ -253,6 +253,12 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
     counts = defaultdict(int)
     replaced = []
     seen = {}
+    renew_on_poll = page.route.channel == "REST" and page.route.provider_id in {
+        "P16",
+        "P17",
+        "P18",
+        "ROK",
+    }
     for o in page.items:
         key = o.namespace, o.source_key
         lid, linked = listings.get(key, (uuid4(), None))
@@ -298,9 +304,8 @@ def _apply_items(conn, owner, page, at, until, *, synthetic):
             if old.content_hash == fingerprint and not newer_feed:
                 counts["unchanged"] += 1
                 if o.collected_at > old.last_seen_at:
-                    # A new Remote OK feed read starts its own eight-hour window.
-                    # Existing snapshots keep their original deadlines.
-                    if page.route.provider_id != "ROK":
+                    # A fresh poll can renew the listing. Existing snapshots keep their deadlines.
+                    if not renew_on_poll:
                         expiry = min(old.retain_until, expiry)
                     conn.execute(
                         t.observation.update()

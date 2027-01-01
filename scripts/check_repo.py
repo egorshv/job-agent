@@ -29,12 +29,17 @@ AGENTS = {AGENT_DIR / f"{name}.toml" for name in ("core", "db", "int", "qa", "re
 LIMIT_KEY = "max_concurrent_threads_per_session"
 # SEARCH_ACCESS_DIR may point outside .search-access. Only the shipped examples are public.
 PROFILES = {
+    "geekjob.json",
     "hh.json",
+    "hirify.json",
     "remote-job.json",
     "remoteok.json",
     "remocate.json",
     "remocate-mail.json",
     "telegram.json",
+    "greenhouse.json",
+    "lever.json",
+    "ashby.json",
 }
 # File names created by ops/init inside SE_SECRETS, which must stay outside the repository.
 SERVICE_SECRETS = {

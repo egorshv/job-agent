@@ -21,7 +21,9 @@ def listing_date(row: Observation):
     """Keep the meaning of each source timestamp visible to the local operator."""
     if row.published_at is not None:
         return "published", row.published_at
-    if row.route.provider_id == "P12":
+    if row.route.provider_id == "P12" or (
+        row.route.provider_id == "P16" and row.updated_at is not None
+    ):
         return "updated", row.updated_at
     if row.route.provider_id in ("P03", "P13") and row.route.channel == "EMAIL":
         return "received", row.collected_at

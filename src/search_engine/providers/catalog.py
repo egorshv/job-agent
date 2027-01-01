@@ -45,6 +45,15 @@ def _manual(provider: Provider, name: str) -> Manifest:
     )
 
 
+LOCAL_GEEKJOB = Manifest(
+    provider_id="P04",
+    name="GeekJob",
+    readiness="REQUIRES_PERMISSION",
+    endpoints=(Endpoint(channel="HTML", capability="FEED", quota_group="geekjob"),),
+    fallback="MANUAL_REVIEW_ONLY",
+    limitation="BOUNDED_CATALOG",
+)
+
 LOCAL_TELEGRAM = Manifest(
     provider_id="TG",
     name="Telegram",
@@ -62,6 +71,18 @@ LOCAL_REMOTEOK = Manifest(
     fallback="MANUAL_REVIEW_ONLY",
     limitation="RECENT_LISTINGS_ONLY",
 )
+
+CAREER_BOARDS: dict[str, Manifest] = {
+    provider: Manifest(
+        provider_id=provider,
+        name=name,
+        readiness="REQUIRES_MANUAL_CONFIGURATION",
+        endpoints=(Endpoint(channel="REST", capability="FEED", quota_group=name.lower()),),
+        fallback="MANUAL_REVIEW_ONLY",
+        limitation="CONFIGURED_BOARDS_ONLY",
+    )
+    for provider, name in (("P16", "Greenhouse"), ("P17", "Lever"), ("P18", "Ashby"))
+}
 
 MAIL = Endpoint(channel="EMAIL", capability="MAIL", quota_group="gmail")
 CATALOG = (

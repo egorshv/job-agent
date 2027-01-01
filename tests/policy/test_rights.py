@@ -33,12 +33,12 @@ def grant(**options):
 
 def test_off_and_no_implicit_expansion():
     policy = Policy()
-    for i in range(1, 16):
+    for i in range(1, 19):
         for op in ("fetch", "process", "store", "search", "deliver"):
             assert not policy.check(
                 "one", Route(provider_id=f"P{i:02}", channel="REST", policy_revision="1"), op, NOW
             ).allowed
-    assert len(policy.audit) == 75
+    assert len(policy.audit) == 90
     with pytest.raises(ValueError):
         grant(basis=" ")
     with pytest.raises(ValueError):
