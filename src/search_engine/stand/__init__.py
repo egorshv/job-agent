@@ -129,6 +129,9 @@ def view(service, mode, run, source=None):
                 item.update(work_format=row.work_format, job_location=row.job_location)
                 if source == "P13":
                     item["relocation_required"] = row.relocation_required
+                else:
+                    # A re-read can return the same timestamp in the database time zone.
+                    item["checked_at"] = row.collected_at.astimezone(UTC)
         return item
 
     items = [
