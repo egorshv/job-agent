@@ -178,11 +178,14 @@ function dateHint() {
     if (ids.includes('P17')) hints.push('Если Lever не передал дату, вакансия видна только без ограничения по времени.');
     if (ids.includes('P02')) hints.push('В карточках Hirify нет даты публикации. Снимите ограничение по времени, чтобы их увидеть.');
     if (ids.includes('P03')) hints.push('Для HeadHunter учитываем дату письма.');
-    if (ids.includes('P04')) hints.push('Для GeekJob покажем только вакансии с датой публикации.');
+    if (ids.includes('P04')) hints.push('Для вакансий GeekJob без точного времени публикации выберите «Без ограничения».');
     if (ids.includes('P13')) hints.push(settings.live.P13.channel==='EMAIL'
       ? 'Для Remocate учитываем дату письма.'
       : 'В каталоге Remocate нет дат вакансий. Снимите ограничение по времени, чтобы их увидеть.');
     if (ids.includes('P14')) hints.push('У Remote-job.ru нет дат вакансий. Снимите ограничение по времени, чтобы их увидеть.');
+  }
+  if (live && ids.includes('P04') && form.elements.market.value !== 'ALL') {
+    hints.push('Выберите рынок «Все», чтобы вакансии GeekJob без подтверждённой страны найма попали в основной список.');
   }
   $('dateHint').textContent = hints.join(' ');
   $('dateHint').hidden = !hints.length;
@@ -488,7 +491,7 @@ $('preset').onchange = e => configure(e.target.value);
 form.addEventListener('change', e => {
   if (['market','source','period'].includes(e.target.name)) changed();
   if (e.target.name==='source') updateSources();
-  if (e.target.name==='period') dateHint();
+  if (e.target.name==='period' || e.target.name==='market') dateHint();
 });
 form.onsubmit = e => {e.preventDefault();search();};
 $('preset').add(new Option('Свои параметры',''));
